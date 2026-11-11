@@ -42,12 +42,14 @@ export function useResourceList(fetcher) {
     }
   }, []) // stable — no deps, reads latest fetcher via ref
 
-  // Fire on mount only. Cleanup aborts any in-flight load on unmount.
+  // Fire on mount and whenever `fetcher` changes (e.g. filter/page state update).
+  // AbortController cleanup cancels any in-flight request when the fetcher changes
+  // again before the previous one finishes, preventing stale-response races.
   useEffect(() => {
     const controller = new AbortController()
     load(controller.signal)
     return () => controller.abort()
-  }, [load])
+  }, [load, fetcher]) // fetcher identity changes → re-fetch
 
   const refresh = useCallback(() => load(null), [load])
 
