@@ -1306,12 +1306,6 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
 
  // Column resize state — keyed by column key, pixel widths
  const [colWidths, setColWidths] = useState({})
- const colWidthsRef = useRef({}) // always-current mirror so effects avoid stale closures
- colWidthsRef.current = colWidths
- // Set of column keys the user has *explicitly* finished dragging to resize.
- // Distinguished from auto-snapshotted widths so hide/show can redistribute
- // only the unlocked (non-manually-set) columns.
- const [manualColWidths, setManualColWidths] = useState(() => new Set())
  const colResizingRef = useRef(null) // { key, startX, startW }
  const theadRowRef = useRef(null)
  const scrollElRef = useRef(null) // holds the scroll container DOM node
@@ -1320,21 +1314,11 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
    e.preventDefault()
    e.stopPropagation()
 
-   // Snapshot ALL column widths from the DOM right now so fixed layout
-   // doesn't redistribute space — this prevents other columns from shifting.
-   const thEls = theadRowRef.current ? Array.from(theadRowRef.current.querySelectorAll('th')) : []
-   const snapshot = {}
-   thEls.forEach((th) => {
-     const colKey = th.dataset.colkey
-     if (colKey) snapshot[colKey] = th.getBoundingClientRect().width
-   })
-
+   // Read only the target column's current rendered width from the DOM.
+   const th = e.currentTarget.closest('th')
+   const startW = th ? th.getBoundingClientRect().width : (colWidths[key] ?? 120)
    const startX = e.clientX
-   const startW = snapshot[key] ?? e.currentTarget.closest('th').getBoundingClientRect().width
    colResizingRef.current = { key, startX, startW }
-
-   // Commit snapshot immediately so the layout is locked before the first move
-   setColWidths(snapshot)
 
    document.body.style.cursor = 'col-resize'
    document.body.style.userSelect = 'none'
@@ -1349,57 +1333,20 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
      document.removeEventListener('mouseup', onUp)
      document.body.style.cursor = ''
      document.body.style.userSelect = ''
-     // Mark this column as manually resized so hide/show keeps its width
-     setManualColWidths((prev) => { const next = new Set(prev); next.add(key); return next })
      colResizingRef.current = null
    }
    document.addEventListener('mousemove', onMove)
    document.addEventListener('mouseup', onUp)
  }
 
- // When the visible column set changes while in fixed-layout mode, redistribute
- // widths so the remaining columns always fill the full container width.
+ // When columns are shown/hidden, reset all stored widths so the table
+ // reflows naturally with table-layout: auto instead of keeping stale
+ // px values that can make the table wider than the container.
  useEffect(() => {
-   const cw = colWidthsRef.current
-   if (Object.keys(cw).length === 0) return // still in auto mode — nothing to do
-
-   const containerWidth = scrollElRef.current?.clientWidth
-   if (!containerWidth) return
-
-   const visibleKeys = orderedColumns.map((c) => c.key)
-
-   // Drop widths for columns that are no longer visible
-   const pruned = {}
-   visibleKeys.forEach((k) => { if (cw[k] !== undefined) pruned[k] = cw[k] })
-
-   // Split visible columns into locked (user explicitly dragged) and unlocked
-   const locked = visibleKeys.filter((k) => manualColWidths.has(k))
-   const unlocked = visibleKeys.filter((k) => !manualColWidths.has(k))
-
-   const lockedSum = locked.reduce((s, k) => s + (pruned[k] ?? 0), 0)
-   const remaining = containerWidth - lockedSum
-
-   const next = { ...pruned }
-
-   if (unlocked.length > 0 && remaining > 0) {
-     // Distribute remaining space equally among unlocked columns
-     const share = remaining / unlocked.length
-     unlocked.forEach((k) => { next[k] = Math.max(60, share) })
-   } else if (unlocked.length === 0) {
-     // Every visible column is manually locked — stretch proportionally
-     const totalLocked = locked.reduce((s, k) => s + (pruned[k] ?? 60), 0)
-     if (totalLocked > 0) {
-       locked.forEach((k) => { next[k] = Math.max(60, ((pruned[k] ?? 60) / totalLocked) * containerWidth) })
-     }
-   }
-
-   // Only commit if something actually changed
-   const changed =
-     Object.keys(next).length !== Object.keys(cw).length ||
-     Object.keys(next).some((k) => next[k] !== cw[k])
-   if (changed) setColWidths(next)
+   if (colResizingRef.current) return // don't reset mid-drag
+   setColWidths({})
  // eslint-disable-next-line react-hooks/exhaustive-deps
- }, [orderedColumns.map((c) => c.key).join(','), manualColWidths])
+ }, [orderedColumns.map((c) => c.key).join(',')])
 
  const scrollRoRef = useRef(null)
  const scrollContainerRef = useCallback((el) => {
@@ -1602,7 +1549,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  }
 
  return (
- <div ref={scrollContainerRef} className="overflow-x-auto border border-gray-200 dark:border-slate-800 bg-white dark:bg-transparent">
+ <div className="border border-gray-200 dark:border-slate-800">
+ <div ref={scrollContainerRef} className="overflow-x-auto bg-white dark:bg-transparent">
  {tooltip && (
  <div
  className="fixed z-50 pointer-events-none bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 px-3 py-2 shadow-xl text-xs"
@@ -1628,10 +1576,10 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  <span className="font-mono text-xs text-gray-700 dark:text-slate-300">{colTooltip.key}</span>
  </div>
  )}
- <table className="text-sm" style={{ tableLayout: Object.keys(colWidths).length ? 'fixed' : 'auto', width: Object.keys(colWidths).length ? 'max-content' : '100%' }}>
+ <table className="text-sm" style={{ width: '100%' }}>
  <colgroup>
  {orderedColumns.map((col) => (
- <col key={col.key} style={colWidths[col.key] ? { width: colWidths[col.key] } : undefined} />
+ <col key={col.key} style={colWidths[col.key] ? { minWidth: `${colWidths[col.key]}px`, width: `${colWidths[col.key]}px` } : undefined} />
  ))}
  </colgroup>
  <thead>
@@ -1647,7 +1595,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  onDragEnter={(e) => handleColDragEnter(e, col.key)}
  onDragOver={handleColDragOver}
  onDrop={(e) => handleColDrop(e, col.key)}
- style={colWidths[col.key] ? { width: colWidths[col.key] } : undefined}
+ style={colWidths[col.key] ? { minWidth: `${colWidths[col.key]}px`, width: `${colWidths[col.key]}px` } : undefined}
  className={`group relative text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider whitespace-nowrap select-none transition-colors hover:bg-gray-200 dark:hover:bg-slate-700/50 ${isSorted ? 'text-blue-600 dark:text-blue-400' : 'text-gray-700 dark:text-slate-400'}${isDropTarget ? ' border-l-2 border-l-blue-500' : ''}`}
  onMouseEnter={(e) => {
  const rect = e.currentTarget.getBoundingClientRect()
@@ -1817,7 +1765,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  </button>
  </div>
  )}
- {/* Column resize handle — centred on the column boundary (3 px inside, 3 px outside) */}
+ {/* Column resize handle — hidden on the last column to avoid overflowing the table edge */}
+ {col.key !== orderedColumns[orderedColumns.length - 1]?.key && (
  <div
  className="absolute top-0 bottom-0 w-3 cursor-col-resize opacity-0 group-hover:opacity-100 transition-opacity z-20 flex items-stretch"
  style={{ right: '-6px' }}
@@ -1827,6 +1776,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  >
  <div className="w-px mx-auto self-stretch bg-blue-400 dark:bg-blue-500" />
  </div>
+ )}
  </th>
  )
  })}
@@ -1848,7 +1798,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  {orderedColumns.map((col, colIdx) => (
  <td
  key={col.key}
- className="px-4 py-3 text-gray-900 dark:text-slate-300 whitespace-nowrap max-w-[220px] truncate relative"
+ className="px-4 py-3 text-gray-900 dark:text-slate-300 relative"
  onMouseEnter={col.key === '_id' && status ? (e) => {
  setHoveredRow(i)
  const rect = e.currentTarget.getBoundingClientRect()
@@ -1859,6 +1809,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setTooltip(null)
  } : undefined}
  >
+ <div className="overflow-hidden whitespace-nowrap text-ellipsis max-w-[220px]">
  {isSelectionEnabled && colIdx === 0 && selectableId !== null && selectableId !== undefined && (
  <button
  type="button"
@@ -1948,12 +1899,13 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  if (tappMeta) return <TappRefChip meta={tappMeta} />
  return String(row[col.key] ?? '—')
  })()}
+ </div>
  </td>
  ))}
  </tr>
  {isExpanded && (
  <tr>
- <td colSpan={columns.length} className="p-0 border-b border-gray-200 dark:border-slate-700">
+ <td colSpan={orderedColumns.length} className="p-0 border-b border-gray-200 dark:border-slate-700">
  <div style={{ position: 'sticky', left: 0, width: 'var(--cw, 100%)' }}>
  <ExpandedRowPanel
  row={row}
@@ -2209,6 +2161,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  </div>
  )
  )}
+ </div>
  </div>
  )
 }
