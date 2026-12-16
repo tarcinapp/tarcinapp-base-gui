@@ -3,6 +3,13 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --chip-sep: #ffffff;
+  }
+  .dark {
+    --chip-sep: #1e293b; /* slate-800 — matches dark row/surface background */
+  }
+
   body {
     @apply bg-gray-50 text-gray-900 antialiased dark:bg-gray-950 dark:text-gray-100;
   }

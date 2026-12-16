@@ -1,16 +1,46 @@
 /** Visibility badge */
-export function VisibilityBadge({ value }) {
- const map = {
- public: 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
- protected: 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
- private: 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
- }
- const cls = map[value] ?? 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 border-gray-200 dark:border-slate-700'
- return (
- <span className={`inline-flex items-center px-2 py-0.5 text-xs font-medium border ${cls}`}>
- {value ?? '—'}
- </span>
- )
+export function VisibilityBadge({ value, size = 'md' }) {
+  const iconSm = 'w-2 h-2 mr-1 flex-shrink-0'
+  const iconMd = 'w-3 h-3 mr-1.5 flex-shrink-0'
+  const ic = size === 'sm' ? iconSm : iconMd
+  const config = {
+  public: {
+   cls: 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+   icon: (
+   <svg className={ic} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 6l3 3 5-5" />
+   </svg>
+   ),
+  },
+  protected: {
+   cls: 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+   icon: (
+   <svg className={ic} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6 2L2 4v3c0 2 2 3.5 4 4 2-.5 4-2 4-4V4L6 2z" />
+   </svg>
+   ),
+  },
+  private: {
+   cls: 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 border-gray-200 dark:border-slate-700',
+   icon: (
+   <svg className={ic} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="5.5" width="8" height="5.5" rx="1" />
+    <path d="M4 5.5V3.5a2 2 0 0 1 4 0v2" />
+   </svg>
+   ),
+  },
+  }
+  const { cls, icon } = config[value] ?? {
+  cls: 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 border-gray-200 dark:border-slate-700',
+  icon: null,
+  }
+  const sizecls = size === 'sm' ? 'px-1 py-px text-[9px]' : 'px-2 py-0.5 text-[11px]'
+  return (
+  <span className={`inline-flex items-center font-semibold border rounded-md ${sizecls} ${cls}`}>
+  {icon}
+  {value ?? '—'}
+  </span>
+  )
 }
 
 /** Generic kind / tag badge */

@@ -333,22 +333,23 @@ export function resolvePaginationQueryKeys(spec, pathStr, method = 'get') {
   }
 }
 
-/** System field display order (prefix with _). Validity date fields are excluded — shown as row status indicator instead. */
-const SYSTEM_FIELD_ORDER = [
-  '_id',
-  '_name',
-  '_kind',
-  '_visibility',
-  '_createdBy',
-  '_createdDateTime',
-  '_updatedDateTime',
-]
-
 const HIDDEN_FIELDS = new Set(['_validFromDateTime', '_validUntilDateTime'])
+
+/** Pinned columns always shown first, in this fixed order. */
+const PINNED_FIRST = ['_id', '_name']
 
 /**
  * Derive DataGrid column definitions from an array of row objects.
- * System fields are shown first in a fixed order; custom fields follow alphabetically.
+ *
+ * Order (left → right):
+ *   1. _id, _name  (pinned, fixed)
+ *   2. non-empty & non-managed fields  (alphabetical)
+ *   3. non-empty managed fields        (alphabetical, excluding pinned)
+ *   4. empty non-managed fields        (alphabetical)
+ *   5. empty managed fields            (alphabetical, excluding pinned)
+ *
+ * "Managed" = key starts with "_".
+ * "Non-empty" = at least one row has a value that is not null / undefined / "".
  */
 export function deriveColumns(data) {
   if (!data?.length) return []
@@ -360,15 +361,27 @@ export function deriveColumns(data) {
     }
   }
 
-  const keys = [...allKeys]
-  keys.sort((a, b) => {
-    const ai = SYSTEM_FIELD_ORDER.indexOf(a)
-    const bi = SYSTEM_FIELD_ORDER.indexOf(b)
-    if (ai !== -1 && bi !== -1) return ai - bi
-    if (ai !== -1) return -1
-    if (bi !== -1) return 1
-    return a.localeCompare(b)
-  })
+  // Determine which keys have at least one non-empty value across all rows
+  const nonEmpty = new Set()
+  for (const key of allKeys) {
+    for (const row of data) {
+      const v = row[key]
+      if (v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)) {
+        nonEmpty.add(key)
+        break
+      }
+    }
+  }
+
+  const pinned = PINNED_FIRST.filter((k) => allKeys.has(k))
+  const rest = [...allKeys].filter((k) => !PINNED_FIRST.includes(k))
+
+  const nonEmptyNonManaged = rest.filter((k) => !k.startsWith('_') && nonEmpty.has(k)).sort((a, b) => a.localeCompare(b))
+  const nonEmptyManaged    = rest.filter((k) =>  k.startsWith('_') && nonEmpty.has(k)).sort((a, b) => a.localeCompare(b))
+  const emptyNonManaged    = rest.filter((k) => !k.startsWith('_') && !nonEmpty.has(k)).sort((a, b) => a.localeCompare(b))
+  const emptyManaged       = rest.filter((k) =>  k.startsWith('_') && !nonEmpty.has(k)).sort((a, b) => a.localeCompare(b))
+
+  const keys = [...pinned, ...nonEmptyNonManaged, ...nonEmptyManaged, ...emptyNonManaged, ...emptyManaged]
 
   return keys.map((key) => ({
     key,

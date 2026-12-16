@@ -1835,8 +1835,8 @@ export default function ResourcePage() {
   ...(navItem.hasSet && navItem.setSchemaProps ? [{ id: 'sets', label: 'Sets' }] : []),
   ...(navItem.hasFilterOrder ? [{ id: 'sort', label: 'Sort' }] : []),
   ...(showFieldSelector ? [{ id: 'fieldRetrieval', label: 'Field Retrieval' }] : []),
-  ...(showFieldSelector ? [{ id: 'fieldDisplay', label: 'Field Display' }] : []),
-  { id: 'itemDisplay', label: 'Item Display' },
+  ...(showFieldSelector ? [{ id: 'fieldDisplay', label: 'Field Display', isViewConfig: true }] : []),
+  { id: 'itemDisplay', label: 'Item Display', isViewConfig: true },
   ]
  // Ensure there is always an active tab when the panel opens
  const effectiveActiveTab = activeFilterTab ?? (tabs.length > 0 ? tabs[0].id : null)
@@ -1860,8 +1860,8 @@ export default function ResourcePage() {
  ? 'bg-blue-700 text-white hover:bg-blue-600'
  : 'bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white'
  }`}
- title={filterPanelOpen ? 'Close advanced search' : 'Advanced search'}
- aria-label={filterPanelOpen ? 'Close advanced search' : 'Advanced search'}
+ title={filterPanelOpen ? 'Close search & view options' : 'Search & view options'}
+ aria-label={filterPanelOpen ? 'Close search & view options' : 'Search & view options'}
  aria-expanded={filterPanelOpen}
  >
  {filterPanelOpen ? (
@@ -1870,7 +1870,7 @@ export default function ResourcePage() {
  </svg>
  ) : (
  <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M7 12h10M11 18h2" />
+ <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v1.5M12 19.5V21M4.219 4.219l1.061 1.061M18.72 18.72l1.061 1.061M3 12h1.5M19.5 12H21M4.219 19.781l1.061-1.061M18.72 5.28l1.061-1.061M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
  </svg>
  )}
  {activeFilterCount > 0 && !filterPanelOpen && (
@@ -1904,7 +1904,7 @@ export default function ResourcePage() {
  role="listbox"
  aria-label="Select section"
  >
- {tabs.map((tab) => {
+ {tabs.map((tab, tabIdx) => {
  const tabHasContent =
  (tab.id === 'sets'           && filterBuilderExpr !== null) ||
  (tab.id === 'where'          && whereBuilderExpr !== null) ||
@@ -1913,9 +1913,15 @@ export default function ResourcePage() {
  (tab.id === 'fieldDisplay'   && hiddenFields.size > 0) ||
  (tab.id === 'itemDisplay'    && hiddenRecordIds.size > 0) ||
  (tab.id === 'query'          && customQueryParams.length > 0)
+ const isFirstViewConfig = tab.isViewConfig && (tabIdx === 0 || !tabs[tabIdx - 1].isViewConfig)
  return (
+ <div key={tab.id}>
+ {isFirstViewConfig && (
+ <div className="mx-3 my-1 border-t border-gray-100 dark:border-slate-700/80" role="separator">
+ <span className="block pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">View</span>
+ </div>
+ )}
  <button
- key={tab.id}
  type="button"
  role="option"
  aria-selected={effectiveActiveTab === tab.id}
@@ -1937,6 +1943,7 @@ export default function ResourcePage() {
  )}
  </span>
  </button>
+ </div>
  )
  })}
  </div>

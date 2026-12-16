@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import ConfirmDialog from './ConfirmDialog'
+import { VisibilityBadge } from './Badges'
 import ItemEditModal from './ItemEditModal'
 import { useApiClient } from '../../services/apiClient'
 import { isResolvableValue, isTappUri, parseTappUri } from '../../utils/oasParser'
@@ -69,7 +70,7 @@ function UserAvatar({ userId, size = 26, forceTooltip = false }) {
           height: size,
           borderRadius: '50%',
           background: bg,
-          border: '2px solid white',
+          border: '2px solid var(--chip-sep)',
           boxShadow: '0 1px 4px rgba(0,0,0,0.18)',
           fontSize: 11,
           fontWeight: 700,
@@ -144,7 +145,7 @@ function UserAvatarStack({ userIds, size = 26, overlap = 10 }) {
             height: size,
             borderRadius: '50%',
             background: '#e2e8f0',
-            border: '2px solid white',
+            border: '2px solid var(--chip-sep)',
             boxShadow: '0 1px 4px rgba(0,0,0,0.18)',
             fontSize: 10,
             fontWeight: 700,
@@ -161,6 +162,89 @@ function UserAvatarStack({ userIds, size = 26, overlap = 10 }) {
 
 const USER_SINGLE_FIELDS = new Set(['_createdBy', '_lastUpdatedBy'])
 const USER_ARRAY_FIELDS  = new Set(['_ownerUsers', '_viewerUsers'])
+
+// ─── Color swatch helpers ──────────────────────────────────────────────────
+
+const COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
+
+function isColorValue(v) {
+  return typeof v === 'string' && COLOR_RE.test(v.trim())
+}
+
+function ColorSwatch({ color }) {
+  const [tipPos, setTipPos] = useState(null)
+  const ref = useRef(null)
+  return (
+    <span
+      ref={ref}
+      style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}
+      onMouseEnter={() => {
+        if (ref.current) {
+          const r = ref.current.getBoundingClientRect()
+          setTipPos({ x: r.left + r.width / 2, y: r.top - 6 })
+        }
+      }}
+      onMouseLeave={() => setTipPos(null)}
+    >
+      <span
+        style={{
+          display: 'inline-block',
+          width: 18,
+          height: 18,
+          borderRadius: 4,
+          background: color,
+          border: '2px solid var(--chip-sep)',
+          boxShadow: '0 1px 4px rgba(0,0,0,0.18)',
+          flexShrink: 0,
+          cursor: 'default',
+        }}
+      />
+      {tipPos && createPortal(
+        <span style={{
+          position: 'fixed',
+          top: tipPos.y - 28,
+          left: tipPos.x,
+          transform: 'translateX(-50%)',
+          whiteSpace: 'nowrap',
+          background: '#1e293b',
+          color: '#f8fafc',
+          fontSize: 11,
+          fontWeight: 500,
+          padding: '3px 8px',
+          borderRadius: 4,
+          boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
+          pointerEvents: 'none',
+          zIndex: 9999,
+        }}>
+          {color}
+        </span>,
+        document.body
+      )}
+    </span>
+  )
+}
+
+function ColorSwatchStack({ colors }) {
+  const [hoveredIdx, setHoveredIdx] = useState(null)
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
+      {colors.map((c, i) => (
+        <span
+          key={i}
+          onMouseEnter={() => setHoveredIdx(i)}
+          onMouseLeave={() => setHoveredIdx(null)}
+          style={{
+            position: 'relative',
+            marginLeft: i === 0 ? 0 : -8,
+            zIndex: hoveredIdx === i ? colors.length + 1 : colors.length - i,
+          }}
+        >
+          <ColorSwatch color={c} />
+        </span>
+      ))}
+    </span>
+  )
+}
 
 // ─── Managed fields registry ───────────────────────────────────────────────
 const MANAGED_FIELDS_META = {
@@ -573,7 +657,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  )
 
  return (
- <div className="bg-white dark:bg-slate-950/60 border-t border-gray-100 dark:border-slate-700/40 px-4 py-2.5">
+ <div className="bg-gray-50 dark:bg-slate-900/60 border-t border-gray-100 dark:border-slate-700/40 px-4 py-2.5">
  <ResizableColumns columns={[
  ...(nonManagedFields.length > 0 ? [{
  id: 'fields', header: 'Fields', defaultWidth: 280,
@@ -594,7 +678,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  {onActivate && (
  <button
  onClick={onActivate}
- className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-800/40 dark:hover:bg-emerald-700/50 text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100 transition-colors"
+ className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white transition-colors"
  >
  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -606,7 +690,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  {onDeactivate && (
  <button
  onClick={onDeactivate}
- className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/30 dark:hover:bg-amber-800/50 text-amber-700 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-200 transition-colors"
+ className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white transition-colors"
  >
  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
  <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
@@ -619,7 +703,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  {onEdit && (
  <button
  onClick={onEdit}
- className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 transition-colors"
+ className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 transition-colors"
  >
  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
  <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
@@ -630,7 +714,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  {onDelete && (
  <button
  onClick={onDelete}
- className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/30 dark:hover:bg-rose-800/50 text-rose-700 hover:text-rose-900 dark:text-rose-400 dark:hover:text-rose-200 border border-rose-300 dark:border-rose-800/50 hover:border-rose-400 dark:hover:border-rose-700 transition-colors"
+ className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 transition-colors"
  >
  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
  <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
@@ -762,11 +846,19 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, onFe
  }
 
  return (
- <div className="border border-gray-200 dark:border-slate-800 hover:border-gray-300 dark:hover:border-slate-600 transition-colors">
+ <div className="bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 hover:border-gray-300 dark:hover:border-slate-600 transition-colors">
  <div
- className="group flex items-center gap-2 pl-3 pr-2 py-1.5 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors min-w-0"
- style={borderColor ? { boxShadow: `inset 3px 0 0 ${borderColor}` } : undefined}
+ className="group flex items-center gap-2 pl-3 pr-2 py-1.5 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors min-w-0 cursor-pointer"
+ onClick={() => !forceExpanded && setIsExpanded((v) => !v)}
  >
+ {/* status dot */}
+ {status && (
+ <span
+ className="flex-shrink-0 w-1.5 h-1.5 rounded-full"
+ style={{ backgroundColor: STATUS_SHADOW_COLOR[status] }}
+ aria-label={status}
+ />
+ )}
  {/* short ID + copy */}
  {id && (
  <div className="flex items-center gap-1 flex-shrink-0">
@@ -798,8 +890,8 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, onFe
  {item._name && (
  <span className="text-gray-900 dark:text-slate-200 text-xs font-medium truncate min-w-0" title={item._name}>{item._name}</span>
  )}
- {visibilityLabel && (
- <span className={`flex-shrink-0 text-[10px] font-medium ${visibilityColor}`}>{visibilityLabel}</span>
+ {item._visibility && (
+ <VisibilityBadge value={item._visibility} size="sm" />
  )}
  </div>
  {/* unmanaged fields inline as key: value pairs */}
@@ -809,19 +901,6 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, onFe
  <span className="text-gray-800 dark:text-slate-300 font-mono">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
  </span>
  ))}
- {/* expand button */}
- {!forceExpanded && (
- <button
- onClick={(e) => { e.stopPropagation(); setIsExpanded(!isExpanded) }}
- className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-1 text-gray-400 dark:text-slate-500 hover:text-blue-500 dark:hover:text-blue-300 hover:bg-gray-100 dark:hover:bg-slate-700"
- title={isCardExpanded ?"Collapse fields" :"Expand all fields"}
- aria-label={isCardExpanded ?"Collapse fields" :"Expand all fields"}
- >
- <svg className={`w-3 h-3 transition-transform ${isCardExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
- </svg>
- </button>
- )}
  {/* edit button */}
  {onEdit && (
  <button
@@ -980,15 +1059,17 @@ function ExpandedRowPanel({
  <div className="bg-white dark:bg-slate-950/60 border-t border-gray-100 dark:border-slate-700/40">
  {/* Tab bar */}
  <div className="flex items-stretch border-b border-gray-200 dark:border-slate-800">
- {/* Record name */}
+ {/* Record name — fixed-width slot so loading spinner never causes layout shift */}
  {title && (
  <div className="flex items-center gap-1.5 px-4 flex-shrink-0">
+ <span className="inline-flex w-3 h-3 items-center justify-center flex-shrink-0">
  {fullRecordLoading && (
  <svg className="animate-spin w-3 h-3 text-gray-400 dark:text-slate-500" fill="none" viewBox="0 0 24 24">
  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
  </svg>
  )}
+ </span>
  <span className="text-xs font-semibold text-gray-900 dark:text-slate-300 truncate max-w-[180px]" title={title}>{title}</span>
  <span className="text-gray-200 dark:text-slate-700 select-none">|</span>
  </div>
@@ -1170,7 +1251,7 @@ function ExpandedRowPanel({
  </div>
  ) : (
  <div>
- <div className="px-3 py-1.5 flex flex-col gap-1">
+ <div className="px-3 py-1.5 flex flex-col gap-1 bg-gray-50 dark:bg-slate-900/60">
  {traversalData.map((item, idx) => {
  // Build a resolver bound to this traversal's path template.
  // This ensures the lookup uses the traversal resource's own item endpoint
@@ -1202,28 +1283,14 @@ function ExpandedRowPanel({
  </div>
  )}
  {!selectedTraversal?.synthetic && (
- <div className="flex items-center gap-2 px-4 pt-2 pb-2.5 border-t border-gray-100 dark:border-slate-800/70">
- <button
- onClick={onTraversalPrev}
- disabled={traversalPage === 0 || traversalLoading}
- className="px-2.5 py-1 text-xs bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
- >
- Previous
- </button>
- <button
- onClick={onTraversalNext}
- disabled={!traversalHasNextPage || traversalLoading}
- className="px-2.5 py-1 text-xs bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
- >
- Next
- </button>
- <span className="text-[10px] text-gray-400 dark:text-slate-500 font-mono">page {traversalPage + 1}</span>
- <div className="ml-auto flex items-center gap-1.5">
+ <div className="flex items-center gap-2 px-4 pt-2 pb-2.5 border-t border-gray-100 dark:border-slate-800/70 bg-gray-50 dark:bg-slate-900/60">
+ {/* Action buttons — left */}
+ <div className="flex items-center gap-1.5">
  {onAddItem && (
  <button
  onClick={onAddItem}
  disabled={traversalLoading}
- className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:hover:bg-emerald-800/60 border border-emerald-300 dark:border-emerald-800/60 text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+ className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
  title={`Add to ${selectedTraversal?.label}`}
  >
  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
@@ -1236,7 +1303,7 @@ function ExpandedRowPanel({
  <button
  onClick={onUpdateAll}
  disabled={traversalLoading}
- className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+ className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
  title={`Update all ${selectedTraversal?.label}`}
  >
  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
@@ -1249,7 +1316,7 @@ function ExpandedRowPanel({
  <button
  onClick={onDeleteAll}
  disabled={traversalLoading}
- className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/30 dark:hover:bg-rose-800/50 border border-rose-300 dark:border-rose-800/50 text-rose-700 hover:text-rose-900 dark:text-rose-400 dark:hover:text-rose-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+ className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
  title={`Delete all ${selectedTraversal?.label}`}
  >
  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
@@ -1258,6 +1325,24 @@ function ExpandedRowPanel({
  Delete All
  </button>
  )}
+ </div>
+ {/* Pagination — right */}
+ <div className="ml-auto flex items-center gap-1.5">
+ <button
+ onClick={onTraversalPrev}
+ disabled={traversalPage === 0 || traversalLoading}
+ className="px-2.5 py-1 text-xs bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 text-gray-600 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+ >
+ Previous
+ </button>
+ <span className="text-[10px] text-gray-400 dark:text-slate-500 font-mono">page {traversalPage + 1}</span>
+ <button
+ onClick={onTraversalNext}
+ disabled={!traversalHasNextPage || traversalLoading}
+ className="px-2.5 py-1 text-xs bg-white dark:bg-slate-900 hover:bg-gray-50 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 hover:border-gray-300 dark:hover:border-slate-600 text-gray-600 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+ >
+ Next
+ </button>
  </div>
  </div>
  )}
@@ -1967,7 +2052,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setTooltip(null)
  } : undefined}
  >
- <div className={`overflow-hidden whitespace-nowrap text-ellipsis max-w-[220px] flex items-center ${USER_SINGLE_FIELDS.has(col.key) || USER_ARRAY_FIELDS.has(col.key) ? 'justify-center' : ''}`}>
+ <div className={`overflow-hidden whitespace-nowrap text-ellipsis flex items-center ${USER_SINGLE_FIELDS.has(col.key) || USER_ARRAY_FIELDS.has(col.key) ? 'justify-center' : ''}`}>
  {isSelectionEnabled && colIdx === 0 && selectableId !== null && selectableId !== undefined && (
  <button
  type="button"
@@ -2052,14 +2137,23 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  </svg>
  </button>
  )
+ : col.key === '_name'
+ ? <span className="font-semibold">{String(row[col.key] ?? '—')}</span>
+ : col.key === '_visibility'
+ ? <VisibilityBadge value={row[col.key]} />
  : (col.key === '_createdBy' || col.key === '_lastUpdatedBy') && row[col.key]
  ? <UserAvatar userId={row[col.key]} />
  : (col.key === '_ownerUsers' || col.key === '_viewerUsers') && Array.isArray(row[col.key])
  ? <UserAvatarStack userIds={row[col.key]} />
  : (() => {
- const tappMeta = getTappRefChipMeta(row[col.key])
+ const v = row[col.key]
+ if (Array.isArray(v) && v.length > 0 && v.every(isColorValue))
+ return <ColorSwatchStack colors={v} />
+ if (isColorValue(v))
+ return <ColorSwatch color={v} />
+ const tappMeta = getTappRefChipMeta(v)
  if (tappMeta) return <TappRefChip meta={tappMeta} />
- return String(row[col.key] ?? '—')
+ return String(v ?? '—')
  })()}
  </div>
  </td>
