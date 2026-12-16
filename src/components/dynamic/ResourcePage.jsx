@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useParams, Outlet } from 'react-router-dom'
 import { useApp } from '../../context/AppContext'
 import { parseOasSpec, deriveColumns, resolvePaginationQueryKeys, getPostBodySchema, isResolvableValue } from '../../utils/oasParser'
@@ -9,6 +10,7 @@ import Toast from '../ui/Toast'
 import VisualFilterBuilder from '../ui/VisualFilterBuilder'
 import VisualWhereFilterBuilder from '../ui/VisualWhereFilterBuilder'
 import ConfirmDialog from '../ui/ConfirmDialog'
+import DateTimePicker from '../ui/DateTimePicker'
 import { buildFilterExprQuery, buildBlockFromKeys, appendBlock, makeOr, makeSet } from '../../utils/filterExpr'
 import { buildWhereFilterQuery, buildWhereBlockFromClauses, appendWhereBlock, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
 
@@ -95,14 +97,51 @@ function buildFilterOrderParams(qs, sortOrder) {
 
 const FILTER_CONTROL_CLASS = 'h-[30px] border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs text-gray-700 dark:text-slate-300 transition-colors hover:border-gray-400 dark:hover:border-slate-500 hover:text-gray-900 dark:hover:text-white focus:border-gray-400 dark:focus:border-slate-500 focus:outline-none focus:ring-0'
 
-function makeEmptyWhereClause(field = '') {
- return {
- id: `wf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
- field,
- op: 'eq',
- value: '',
- value2: '',
- }
+const ARRAY_MANAGED_FIELDS = new Set([
+  '_ownerUsers', '_ownerGroups',
+  '_viewerUsers', '_viewerGroups',
+])
+
+const DATETIME_MANAGED_FIELDS = new Set([
+  '_createdDateTime', '_lastUpdatedDateTime',
+  '_validFromDateTime', '_validUntilDateTime',
+])
+
+const NUMBER_MANAGED_FIELDS = new Set([
+  '_version',
+  '_ownerUsersCount', '_ownerGroupsCount',
+  '_viewerUsersCount', '_viewerGroupsCount',
+  '_parentsCount',
+])
+
+const ENUM_MANAGED_FIELDS = {
+  '_visibility': ['public', 'protected', 'private'],
+}
+
+/**
+ * Derive the semantic type of a field for the where-clause editor.
+ * Returns: 'datetime' | 'array' | 'enum' | 'number' | 'string'
+ */
+function getFieldType(field, itemSchemaProps) {
+  if (DATETIME_MANAGED_FIELDS.has(field)) return 'datetime'
+  if (ARRAY_MANAGED_FIELDS.has(field)) return 'array'
+  if (field in ENUM_MANAGED_FIELDS) return 'enum'
+  if (NUMBER_MANAGED_FIELDS.has(field)) return 'number'
+  // Fall back to OAS schema type
+  const oasType = itemSchemaProps?.[field]?.type
+  if (oasType === 'number' || oasType === 'integer') return 'number'
+  return 'string'
+}
+
+function makeEmptyWhereClause(field = '', itemSchemaProps) {
+  const type = getFieldType(field, itemSchemaProps)
+  return {
+    id: `wf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    field,
+    op: type === 'array' ? 'inq' : type === 'datetime' ? 'between' : 'eq',
+    value: '',
+    value2: '',
+  }
 }
 
 const WHERE_OP_SECOND_VALUE = new Set(
@@ -641,6 +680,7 @@ export default function ResourcePage() {
  const fieldPickerListRef = useRef(null)
  const whereClausePanelRef = useRef(null)
  const whereFieldListRef = useRef(null)
+ const [whereClausePanelRect, setWhereClausePanelRect] = useState(null)
  const isResizing = useRef(false)
  const resizeStartX = useRef(0)
  const resizeStartWidth = useRef(0)
@@ -949,6 +989,19 @@ export default function ResourcePage() {
  const handler = (e) => { if (whereClausePanelRef.current && !whereClausePanelRef.current.contains(e.target)) { setWhereClauseOpen(false); setWhereFieldSearch(''); setWhereFieldHighlight(-1) } }
  document.addEventListener('mousedown', handler)
  return () => document.removeEventListener('mousedown', handler)
+ }, [whereClauseOpen])
+
+ // Track anchor position for the portal-rendered where clause popup
+ useLayoutEffect(() => {
+ if (!whereClauseOpen || !whereClausePanelRef.current) { setWhereClausePanelRect(null); return }
+ const update = () => {
+ const r = whereClausePanelRef.current?.getBoundingClientRect()
+ if (r) setWhereClausePanelRect({ top: r.bottom, left: r.left })
+ }
+ update()
+ window.addEventListener('scroll', update, true)
+ window.addEventListener('resize', update)
+ return () => { window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update) }
  }, [whereClauseOpen])
 
  useEffect(() => {
@@ -1418,10 +1471,15 @@ export default function ResourcePage() {
  }, [fieldSelectorState])
 
  const handleApplyFilterFromColumn = useCallback((fieldKey) => {
- if (!fieldKey) return
- setFilterPanelOpen(true)
- setStagedWhereClauses((prev) => [...prev, makeEmptyWhereClause(fieldKey)])
- }, [])
+   if (!fieldKey) return
+   setFilterPanelOpen(true)
+   setActiveFilterTab('where')
+   setStagedWhereClauses([makeEmptyWhereClause(fieldKey, navItem?.itemSchemaProps)])
+   setWhereInternalOp('and')
+   setWhereClauseOpen(true)
+   setWhereFieldSearch('')
+   setWhereFieldHighlight(-1)
+ }, [navItem?.itemSchemaProps])
 
  const columns = useMemo(() => {
  const all = deriveColumns(data)
@@ -1995,16 +2053,22 @@ export default function ResourcePage() {
  if (whereBuilderExpr === null) { setWhereBuilderExpr(block) } else { setWhereBuilderExpr((prev) => appendWhereBlock(prev, block, 'and')) }
  setStagedWhereClauses([makeEmptyWhereClause()]); setWhereInternalOp('and'); setWhereClauseOpen(false); setWhereFieldSearch(''); setPage(0)
  }
- return (
- <div className="absolute left-0 top-full -mt-px z-30 w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl" onKeyDown={(e) => { if (e.key === 'Enter' && !stagedWhereClauses.some((c) => c._fieldOpen)) { e.preventDefault(); doApply() } }}>
+ return createPortal(
+ <div className="fixed z-[9999] w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-[0_8px_32px_-4px_rgba(0,0,0,0.18),0_2px_8px_-2px_rgba(0,0,0,0.12)]" style={whereClausePanelRect ? { top: whereClausePanelRect.top, left: whereClausePanelRect.left } : { top: 0, left: 0 }} onKeyDown={(e) => { if (e.key === 'Enter' && !stagedWhereClauses.some((c) => c._fieldOpen)) { e.preventDefault(); doApply() } }}>
  <div className="p-3 space-y-2">
  {stagedWhereClauses.map((clause, ci) => {
  const needsSecondValue = WHERE_OP_SECOND_VALUE.has(clause.op)
  const isListOp = clause.op === 'inq' || clause.op === 'nin'
+ const fieldType = getFieldType(clause.field, navItem?.itemSchemaProps)
+ const isDateTimeField = fieldType === 'datetime'
+ const enumOptions = fieldType === 'enum' ? ENUM_MANAGED_FIELDS[clause.field] : null
+ const isNumberField = fieldType === 'number'
  const isFieldPickerOpen = clause._fieldOpen ?? false
  const clauseFiltered = whereFieldSearch && isFieldPickerOpen ? availableFields.filter((f) => f.toLowerCase().includes(whereFieldSearch.toLowerCase())) : availableFields
  return (
- <div key={clause.id} className="flex items-center gap-1.5">
+ <div key={clause.id} className="flex flex-col gap-1">
+ {/* Row 1: and/or toggle + field picker + operator + value/from input + delete */}
+ <div className="flex items-center gap-1.5">
  {ci > 0 && (
  <div className="flex items-center gap-1 flex-shrink-0">
  {['and', 'or'].map((op) => (
@@ -2026,7 +2090,7 @@ export default function ResourcePage() {
  {clauseFiltered.length === 0
  ? <p className="px-3 py-2 text-xs text-gray-400 dark:text-slate-500">No match.</p>
  : clauseFiltered.map((f, idx) => (
- <button key={f} type="button" data-where-idx={idx} onClick={() => { setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, field: f, _fieldOpen: false } : c)); setWhereFieldSearch(''); setWhereFieldHighlight(-1) }} onMouseEnter={() => setWhereFieldHighlight(idx)} className={`w-full text-left px-3 py-1.5 text-xs font-mono transition-colors ${idx === whereFieldHighlight ? 'bg-blue-50 dark:bg-blue-900/30 text-gray-900 dark:text-white' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'}`}>
+ <button key={f} type="button" data-where-idx={idx} onClick={() => { const ft = getFieldType(f, navItem?.itemSchemaProps); const autoOp = ft === 'array' ? 'inq' : ft === 'datetime' ? 'between' : clause.op; setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, field: f, op: autoOp, _fieldOpen: false } : c)); setWhereFieldSearch(''); setWhereFieldHighlight(-1) }} onMouseEnter={() => setWhereFieldHighlight(idx)} className={`w-full text-left px-3 py-1.5 text-xs font-mono transition-colors ${idx === whereFieldHighlight ? 'bg-blue-50 dark:bg-blue-900/30 text-gray-900 dark:text-white' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'}`}>
  {f}
  </button>
  ))}
@@ -2034,15 +2098,66 @@ export default function ResourcePage() {
  </div>
  )}
  </div>
- <select value={clause.op} onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, op: e.target.value } : c))} className="h-[26px] bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500 flex-shrink-0">
+ <select value={clause.op} onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, op: e.target.value } : c))} className="h-[26px] w-[110px] flex-shrink-0 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500">
  {WHERE_OPERATOR_OPTIONS.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
  </select>
- <input type="text" value={clause.value} onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))} placeholder={isListOp ? 'v1, v2, v3' : 'value'} className="h-[26px] flex-1 min-w-0 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500" />
- {needsSecondValue && <input type="text" value={clause.value2} onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value2: e.target.value } : c))} placeholder="second value" className="h-[26px] w-[90px] flex-shrink-0 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500" />}
+ {isDateTimeField ? (
+ <DateTimePicker
+ value={clause.value}
+ onChange={(v) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: v } : c))}
+ placeholder={needsSecondValue ? 'from date & time…' : 'date & time…'}
+ />
+ ) : enumOptions ? (
+ <select
+ value={clause.value}
+ onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))}
+ className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+ >
+ <option value="">— select —</option>
+ {enumOptions.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+ </select>
+ ) : isNumberField ? (
+ <input
+ type="number"
+ value={clause.value}
+ onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))}
+ placeholder="0"
+ className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+ />
+ ) : (
+ <input
+ type="text"
+ value={clause.value}
+ onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))}
+ placeholder={isListOp ? 'v1, v2, v3' : 'value'}
+ className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+ />
+ )}
  {stagedWhereClauses.length > 1 && (
  <button type="button" onClick={() => setStagedWhereClauses((prev) => prev.filter((c) => c.id !== clause.id))} className="flex-shrink-0 text-slate-400 hover:text-rose-400 transition-colors" aria-label="Remove clause">
  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
  </button>
+ )}
+ </div>
+ {/* Row 2: 'to' input aligned under 'from' via matching left margin */}
+ {needsSecondValue && (
+ <div className="flex items-center pl-[262px]">
+ {isDateTimeField ? (
+ <DateTimePicker
+ value={clause.value2}
+ onChange={(v) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value2: v } : c))}
+ placeholder="to date & time…"
+ />
+ ) : (
+ <input
+ type="text"
+ value={clause.value2}
+ onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value2: e.target.value } : c))}
+ placeholder="to"
+ className="h-[26px] min-w-0 w-[90px] bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+ />
+ )}
+ </div>
  )}
  </div>
  )
@@ -2065,7 +2180,7 @@ export default function ResourcePage() {
  </div>
  </div>
  </div>
- )
+ , document.body)
  })()}
  </span>
  </>)}

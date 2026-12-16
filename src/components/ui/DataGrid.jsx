@@ -1,8 +1,166 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import ConfirmDialog from './ConfirmDialog'
 import ItemEditModal from './ItemEditModal'
 import { useApiClient } from '../../services/apiClient'
 import { isResolvableValue, isTappUri, parseTappUri } from '../../utils/oasParser'
+
+// ─── User avatar helpers ───────────────────────────────────────────────────
+
+const AVATAR_COLORS = [
+  '#f87171', // red-400
+  '#fb923c', // orange-400
+  '#facc15', // yellow-400
+  '#4ade80', // green-400
+  '#34d399', // emerald-400
+  '#22d3ee', // cyan-400
+  '#60a5fa', // blue-400
+  '#818cf8', // indigo-400
+  '#a78bfa', // violet-400
+  '#e879f9', // fuchsia-400
+  '#f472b6', // pink-400
+  '#94a3b8', // slate-400
+]
+
+/** Deterministic color from a string key */
+function avatarColor(str) {
+  if (!str) return AVATAR_COLORS[0]
+  let h = 0
+  for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0
+  return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length]
+}
+
+/** Derive display initial from a user ID or name string */
+function avatarInitial(str) {
+  if (!str) return '?'
+  // If it looks like a UUID/opaque ID, use first char uppercase
+  return str.charAt(0).toUpperCase()
+}
+
+/** Single user avatar circle — tooltip via portal so overflow:hidden never clips it */
+function UserAvatar({ userId, size = 26, forceTooltip = false }) {
+  const [tipPos, setTipPos] = useState(null)
+  const ref = useRef(null)
+  if (!userId) return null
+  const bg = avatarColor(userId)
+  const showTip = !!tipPos || forceTooltip
+
+  function handleEnter() {
+    if (ref.current) {
+      const r = ref.current.getBoundingClientRect()
+      setTipPos({ x: r.left + r.width / 2, y: r.top - 6 })
+    }
+  }
+  function handleLeave() { setTipPos(null) }
+
+  return (
+    <span
+      ref={ref}
+      style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
+    >
+      <span
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: size,
+          height: size,
+          borderRadius: '50%',
+          background: bg,
+          border: '2px solid white',
+          boxShadow: '0 1px 4px rgba(0,0,0,0.18)',
+          fontSize: 11,
+          fontWeight: 700,
+          color: '#1e293b',
+          flexShrink: 0,
+          userSelect: 'none',
+          lineHeight: 1,
+          cursor: 'default',
+        }}
+      >
+        {avatarInitial(userId)}
+      </span>
+      {showTip && tipPos && createPortal(
+        <span style={{
+          position: 'fixed',
+          top: tipPos.y - 28,
+          left: tipPos.x,
+          transform: 'translateX(-50%)',
+          whiteSpace: 'nowrap',
+          background: '#1e293b',
+          color: '#f8fafc',
+          fontSize: 11,
+          fontWeight: 500,
+          padding: '3px 8px',
+          borderRadius: 4,
+          boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
+          pointerEvents: 'none',
+          zIndex: 99999,
+        }}>
+          {userId}
+        </span>,
+        document.body
+      )}
+    </span>
+  )
+}
+
+/** Stacked user avatar pile (coins style) */
+function UserAvatarStack({ userIds, size = 26, overlap = 10 }) {
+  const [hoveredIdx, setHoveredIdx] = useState(null)
+  if (!Array.isArray(userIds) || userIds.length === 0) return null
+  const MAX_SHOWN = 5
+  const shown = userIds.slice(0, MAX_SHOWN)
+  const extra = userIds.length - shown.length
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', position: 'relative', height: size }}>
+      {shown.map((uid, i) => (
+        <span
+          key={uid}
+          onMouseEnter={() => setHoveredIdx(i)}
+          onMouseLeave={() => setHoveredIdx(null)}
+          style={{
+            position: 'relative',
+            marginLeft: i === 0 ? 0 : -overlap,
+            zIndex: hoveredIdx === i ? shown.length + 1 : shown.length - i,
+            transition: 'z-index 0s',
+          }}
+        >
+          <UserAvatar userId={uid} size={size} forceTooltip={hoveredIdx === i} />
+        </span>
+      ))}
+      {extra > 0 && (
+        <span
+          style={{
+            position: 'relative',
+            marginLeft: -overlap,
+            zIndex: hoveredIdx === null ? 0 : 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: size,
+            height: size,
+            borderRadius: '50%',
+            background: '#e2e8f0',
+            border: '2px solid white',
+            boxShadow: '0 1px 4px rgba(0,0,0,0.18)',
+            fontSize: 10,
+            fontWeight: 700,
+            color: '#475569',
+            flexShrink: 0,
+          }}
+        >
+          +{extra}
+        </span>
+      )}
+    </span>
+  )
+}
+
+const USER_SINGLE_FIELDS = new Set(['_createdBy', '_lastUpdatedBy'])
+const USER_ARRAY_FIELDS  = new Set(['_ownerUsers', '_viewerUsers'])
 
 // ─── Managed fields registry ───────────────────────────────────────────────
 const MANAGED_FIELDS_META = {
@@ -1798,7 +1956,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  {orderedColumns.map((col, colIdx) => (
  <td
  key={col.key}
- className="px-4 py-3 text-gray-900 dark:text-slate-300 relative"
+ className={`py-3 text-gray-900 dark:text-slate-300 relative ${USER_SINGLE_FIELDS.has(col.key) || USER_ARRAY_FIELDS.has(col.key) ? 'px-1 text-center' : 'px-4'}`}
  onMouseEnter={col.key === '_id' && status ? (e) => {
  setHoveredRow(i)
  const rect = e.currentTarget.getBoundingClientRect()
@@ -1809,7 +1967,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setTooltip(null)
  } : undefined}
  >
- <div className="overflow-hidden whitespace-nowrap text-ellipsis max-w-[220px]">
+ <div className={`overflow-hidden whitespace-nowrap text-ellipsis max-w-[220px] flex items-center ${USER_SINGLE_FIELDS.has(col.key) || USER_ARRAY_FIELDS.has(col.key) ? 'justify-center' : ''}`}>
  {isSelectionEnabled && colIdx === 0 && selectableId !== null && selectableId !== undefined && (
  <button
  type="button"
@@ -1894,6 +2052,10 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  </svg>
  </button>
  )
+ : (col.key === '_createdBy' || col.key === '_lastUpdatedBy') && row[col.key]
+ ? <UserAvatar userId={row[col.key]} />
+ : (col.key === '_ownerUsers' || col.key === '_viewerUsers') && Array.isArray(row[col.key])
+ ? <UserAvatarStack userIds={row[col.key]} />
  : (() => {
  const tappMeta = getTappRefChipMeta(row[col.key])
  if (tappMeta) return <TappRefChip meta={tappMeta} />

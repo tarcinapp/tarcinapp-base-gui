@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from 'react'
+import { createContext, useContext, useState, useCallback, useEffect } from 'react'
 
 const AppContext = createContext(null)
 
@@ -91,6 +91,14 @@ export function AppProvider({ children }) {
  setOasError(err.message ?? 'Failed to fetch OpenAPI spec')
  setOasStatus('error')
  }
+ }, [])
+
+ // Auto-connect on mount when both values come from environment variables
+ useEffect(() => {
+   if (envEndpoint && envToken) {
+     fetchOasSpec(envEndpoint, envToken)
+   }
+ // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [])
 
  const connectWithUploadedSpec = useCallback(
