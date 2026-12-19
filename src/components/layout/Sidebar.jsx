@@ -1,12 +1,11 @@
 import { NavLink } from 'react-router-dom'
 import { useApp } from '../../context/AppContext'
-import { useTheme } from '../../context/ThemeContext'
 import { parseOasSpec } from '../../utils/oasParser'
 
 // Icon path per base type — used as a visual indicator on each nav item
 const BASE_TYPE_ICON = {
  entity: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
- list: 'M4 6h16M4 10h16M4 14h16M4 18h16',
+ list: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01',
  relation: 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1',
  'entity-reaction':'M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
  'list-reaction': 'M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z',
@@ -54,10 +53,23 @@ function NavIcon({ d, size = 'w-3.5 h-3.5' }) {
 }
 
 export default function Sidebar({ collapsed = false, onToggle }) {
- const { oasSpec, disconnect, retry, bypassCache, setBypassCache } = useApp()
- const { theme, toggleTheme } = useTheme()
- const { navItems } = oasSpec ? parseOasSpec(oasSpec) : { navItems: [] }
- const navGroups = groupByBaseType(navItems)
+  const { oasSpec, disconnect, retry, bypassCache, setBypassCache } = useApp()
+  const { navItems } = oasSpec ? parseOasSpec(oasSpec) : { navItems: [] }
+  const navGroups = groupByBaseType(navItems)
+
+  function downloadOasSpec() {
+    if (!oasSpec) return
+    const filename = `${oasSpec.info?.title ?? 'openapi'}.json`
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+    const blob = new Blob([JSON.stringify(oasSpec, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
  return (
    <aside
@@ -78,7 +90,7 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  } ${
  isActive
  ? 'bg-blue-600 text-white font-medium'
- : 'text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-slate-100'
+ : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
  }`
  }
  >
@@ -89,8 +101,8 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  {navGroups.map(({ baseType, items }) => (
  <div key={baseType}>
  {!collapsed && (
- <p className="px-2 pt-3 pb-0.5 text-[10px] font-semibold text-gray-400 dark:text-slate-500 uppercase tracking-wider">
- {BASE_TYPE_LABEL[baseType] ?? baseType}
+ <p className="px-2 pt-3 pb-0.5 text-[10px] font-semibold text-gray-400 dark:text-slate-500 tracking-wider">
+ {((s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase())(BASE_TYPE_LABEL[baseType] ?? baseType)}
  </p>
  )}
  {items.map((item) => {
@@ -107,7 +119,7 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  } ${
  isActive
  ? 'bg-blue-600 text-white font-medium'
- : 'text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-slate-100'
+ : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
  }`
  }
  >
@@ -150,22 +162,17 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  </svg>
  </button>
 
- {/* Theme toggle */}
+ {/* Download OAS spec */}
  <button
- onClick={toggleTheme}
- title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
- aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
- className="flex items-center justify-center w-8 h-8 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+ onClick={downloadOasSpec}
+ title="Download OAS spec"
+ aria-label="Download OAS spec"
+ disabled={!oasSpec}
+ className="flex items-center justify-center w-8 h-8 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
  >
- {theme === 'dark' ? (
  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
- <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z" />
+ <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v12m0 0l-3.5-3.5M12 16l3.5-3.5M4 20h16" />
  </svg>
- ) : (
- <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
- <path strokeLinecap="round" strokeLinejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
- </svg>
- )}
  </button>
 
  <button

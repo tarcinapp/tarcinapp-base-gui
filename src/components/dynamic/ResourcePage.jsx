@@ -1211,16 +1211,22 @@ export default function ResourcePage() {
  const qs = new URLSearchParams()
  qs.set(pKeys.limitKey, String(pageSize))
  qs.set(pKeys.skipKey, String(page * pageSize))
- // Build a simple OR-grouped set expr from the per-traversal status/visibility single-values
- const traversalSetKeys = [
- ...(filters.statusFilter ? [filters.statusFilter] : []),
- ...(filters.visibilityFilter ? [filters.visibilityFilter] : []),
- ]
- if (traversalSetKeys.length > 0) {
- const nodes = traversalSetKeys.map((k) => makeSet(k))
- buildFilterExprQuery(qs, nodes.length === 1 ? nodes[0] : makeOr(nodes))
+ // Apply set/filter-builder expression (from advanced toolbar)
+ if (filters.filterBuilderExpr) buildFilterExprQuery(qs, filters.filterBuilderExpr)
+ // Apply where expression (from advanced toolbar)
+ if (filters.whereBuilderExpr) buildWhereFilterQuery(qs, filters.whereBuilderExpr)
+ // Apply sort order (from advanced toolbar)
+ if (filters.sortOrder?.length) {
+ if (filters.sortOrder.length === 1) {
+  qs.set('filter[order]', `${filters.sortOrder[0].field} ${filters.sortOrder[0].dir}`)
+ } else {
+  filters.sortOrder.forEach(({ field, dir }, i) => qs.set(`filter[order][${i}]`, `${field} ${dir}`))
  }
- if (filters.sortField) qs.set('filter[order]', `${filters.sortField} ${filters.sortDir ?? 'ASC'}`)
+ }
+ // Apply custom raw query params (from Query tab)
+ if (filters.customQueryParams?.length) {
+ filters.customQueryParams.forEach(({ key, value }) => { if (key) qs.set(key, value ?? '') })
+ }
  const result = await get(`${resolvedPath}?${qs.toString()}`)
  return Array.isArray(result) ? result : []
  }, [get, oasSpec])

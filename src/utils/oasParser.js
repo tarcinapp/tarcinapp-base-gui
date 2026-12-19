@@ -18,7 +18,10 @@ export function slugify(str) {
 }
 
 function capitalize(str) {
-  return str.charAt(0).toUpperCase() + str.slice(1)
+  return str
+    .split('/')
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+    .join('/')
 }
 
 /** Resolve a JSON Pointer $ref from the spec root (e.g. '#/components/schemas/Foo') */
@@ -288,15 +291,52 @@ export function parseOasSpec(spec) {
         itemAllowsAdditionalProps: itemSchema != null && itemSchema.additionalProperties !== false,
         itemPathTemplate: t.itemPathTemplate,
         itemMethods: ['get', 'put', 'patch', 'delete'].filter((m) => t.itemMethods.has(m)),
-        children: t.traversals.map((tr) => ({
-          id: `${slugify(t.tag)}-${slugify(tr.subResource)}`,
-          label: capitalize(tr.subResource),
-          routePath: `/r/${slugify(t.tag)}/${encodeURIComponent(tr.subResource)}`,
-          pathTemplate: tr.pathTemplate,
-          parentTag: slugify(t.tag),
-          subResource: tr.subResource,
-          methods: ['get', 'post', 'patch', 'delete'].filter((m) => tr.methods.has(m)),
-        })),
+        children: t.traversals.map((tr) => {
+          // Derive OAS capabilities for the traversal's own GET parameters
+          const trGetParams = Array.isArray(spec?.paths?.[tr.pathTemplate]?.get?.parameters)
+            ? spec.paths[tr.pathTemplate].get.parameters
+            : []
+          const trFilterParam = trGetParams.find(
+            (p) => p?.name === 'filter' && p?.in === 'query' && p?.style === 'deepObject'
+          )
+          const trHasFilterWhere = !!(trFilterParam?.schema?.properties?.where)
+          const trHasFilterOrder = !!(trFilterParam?.schema?.properties?.order)
+          const trHasFilterFields = !!(trFilterParam?.schema?.properties?.fields)
+          const trSetParam = trGetParams.find(
+            (p) => p?.name === 'set' && p?.in === 'query' && p?.style === 'deepObject'
+          )
+          const trHasSet = !!trSetParam
+          const trSetSchemaProps = trSetParam
+            ? (trSetParam.schema?.properties
+                ? Object.fromEntries(
+                    Object.entries(trSetParam.schema.properties).map(([k, v]) => [
+                      k, { isObject: v?.type === 'object' || v?.properties != null },
+                    ])
+                  )
+                : FALLBACK_SET_PROPS)
+            : null
+          // Derive available field names from the traversal collection response schema
+          const trItemSchema = getCollectionItemSchema(spec, tr.pathTemplate)
+          const trSchemaProps = trItemSchema?.properties ?? {}
+          const trAvailableFields = Object.keys(trSchemaProps)
+          const trShowFieldSelector = trHasFilterFields
+          return {
+            id: `${slugify(t.tag)}-${slugify(tr.subResource)}`,
+            label: capitalize(tr.subResource),
+            routePath: `/r/${slugify(t.tag)}/${encodeURIComponent(tr.subResource)}`,
+            pathTemplate: tr.pathTemplate,
+            parentTag: slugify(t.tag),
+            subResource: tr.subResource,
+            methods: ['get', 'post', 'patch', 'delete'].filter((m) => tr.methods.has(m)),
+            hasFilterWhere: trHasFilterWhere,
+            hasFilterOrder: trHasFilterOrder,
+            hasSet: trHasSet,
+            setSchemaProps: trSetSchemaProps,
+            showFieldSelector: trShowFieldSelector,
+            availableFields: trAvailableFields,
+            itemSchemaProps: trSchemaProps,
+          }
+        }),
       })
     })
 

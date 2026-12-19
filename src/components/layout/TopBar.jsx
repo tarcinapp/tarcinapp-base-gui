@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect } from 'react'
 import { useApp } from '../../context/AppContext'
+import { useTheme } from '../../context/ThemeContext'
 
 export default function TopBar({ onToggleSidebar }) {
   const { endpoint, setEndpoint, serverOptions, oasSpec } = useApp()
+  const { theme, toggleTheme } = useTheme()
 
  const [endpointOpen, setEndpointOpen] = useState(false)
  const endpointRef = useRef(null)
@@ -41,20 +43,35 @@ export default function TopBar({ onToggleSidebar }) {
          </svg>
        </button>
        <div className="flex items-baseline gap-2">
-         <span className="text-sm font-semibold text-gray-900 dark:text-white leading-none">Tarcinapp</span>
          {oasSpec?.info?.title && (
-           <>
-             <span className="text-gray-300 dark:text-slate-600 text-sm leading-none select-none">/</span>
-             <span className="text-xs text-gray-500 dark:text-slate-400 leading-none truncate max-w-[240px]">
-               {oasSpec.info.title}
-             </span>
-           </>
+           <span className="text-sm font-semibold text-gray-900 dark:text-white leading-none truncate max-w-[240px]">
+             {oasSpec.info.title}
+           </span>
          )}
        </div>
      </div>
 
- {/* Right: endpoint selector + theme toggle */}
+ {/* Right: theme toggle + endpoint selector */}
  <div className="flex items-center gap-2">
+
+ {/* Theme toggle */}
+ <button
+   onClick={toggleTheme}
+   title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+   aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+   className="flex items-center justify-center w-8 h-8 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+ >
+   {theme === 'dark' ? (
+     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
+       <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707M17.657 17.657l-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 100 8 4 4 0 000-8z" />
+     </svg>
+   ) : (
+     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
+       <path strokeLinecap="round" strokeLinejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+     </svg>
+   )}
+ </button>
+
  <div ref={endpointRef} className="relative hidden sm:block">
  <button
  onClick={() => setEndpointOpen((v) => !v)}
