@@ -452,6 +452,10 @@ function renderCompactValue(key, value, type) {
  if (key === '_recordType') {
  return <span className="text-violet-500 dark:text-violet-300 text-[11px]">{value}</span>
  }
+ if (Array.isArray(value) && value.length > 0 && value.every(isColorValue))
+ return <ColorSwatchStack colors={value} />
+ if (isColorValue(value))
+ return <ColorSwatch color={value} />
  const str = String(value)
  const display = str.length > 32 ? `${str.slice(0, 14)}…${str.slice(-8)}` : str
  return <span className="text-gray-700 dark:text-slate-200 text-[11px] font-mono" title={str.length > 32 ? str : undefined}>{display}</span>
@@ -470,6 +474,8 @@ function shortIdLocal(id) {
  if (id.length <= 14) return id
  return `${id.slice(0, 6)}...${id.slice(-4)}`
 }
+
+const LONG_STRING_THRESHOLD = 80
 
 function FieldRow({ fieldKey, meta, value, onResolve, onViewRecord }) {
  const [objectExpanded, setObjectExpanded] = useState(false)
@@ -493,6 +499,7 @@ function FieldRow({ fieldKey, meta, value, onResolve, onViewRecord }) {
  const isResolvable = !!onResolve && isResolvableValue(value)
  const isResolving = resolveState?.loading === true
  const resolvedObjects = resolveState?.loading === false ? resolveState.objects : null
+ const isLongString = detectedType === 'string' && typeof value === 'string' && value.length > LONG_STRING_THRESHOLD
 
  const handleResolveClick = async () => {
  if (!onResolve || isResolving) return
@@ -583,6 +590,8 @@ function FieldRow({ fieldKey, meta, value, onResolve, onViewRecord }) {
  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
  </svg>
  </button>
+ ) : isLongString ? (
+ <span className="text-gray-400 dark:text-slate-500 italic text-[11px]">↓ long text</span>
  ) : (
  renderCompactValue(fieldKey, value, detectedType)
  )}
@@ -654,6 +663,10 @@ function ResizableColumns({ columns }) {
  )
 }
 
+function isLongStringEntry({ value }) {
+ return typeof value === 'string' && value.length > LONG_STRING_THRESHOLD
+}
+
 function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactivate, onDelete, onResolveField, onViewRecord }) {
  const accessFields = []
  const otherFields = []
@@ -693,6 +706,13 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  }
  : null
 
+ // Collect long-string fields (kept in columns too, for the ↓ hint row)
+ const longStringFields = [
+ ...nonManagedFields.filter(isLongStringEntry),
+ ...otherFields.filter(isLongStringEntry),
+ ...accessFields.filter(isLongStringEntry),
+ ]
+
  const renderField = ({ key, meta, value }) => (
  <FieldRow
  key={key}
@@ -720,6 +740,18 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  content: accessFields.map(renderField),
  }] : []),
  ]} />
+ {longStringFields.length > 0 && (
+ <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-slate-800/70 -mx-4 px-4 flex flex-col gap-2">
+ {longStringFields.map(({ key, value: val }) => (
+ <div key={key}>
+ <p className="text-[11px] font-mono text-gray-500 dark:text-slate-400 mb-0.5">{key}</p>
+ <p className="text-xs text-gray-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+ {val}
+ </p>
+ </div>
+ ))}
+ </div>
+ )}
  <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-gray-100 dark:border-slate-800/70 -mx-4 px-4">
  {(onActivate || onDeactivate) && (
  <div className="inline-flex border border-gray-200 dark:border-slate-700 overflow-hidden">
@@ -777,7 +809,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
 
 const TRAVERSAL_PAGE_SIZE = 10
 
-function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, onFetchRelation, recordTypeLabel, onResolveField, onViewRecord, forceExpanded = false }) {
+function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fieldDisplayOrder, onFetchRelation, recordTypeLabel, onResolveField, onViewRecord, forceExpanded = false }) {
  const [isExpanded, setIsExpanded] = useState(false)
  const [fullRelation, setFullRelation] = useState(null)
  const [fullRelationLoading, setFullRelationLoading] = useState(false)
@@ -937,26 +969,37 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, onFe
  <span className="text-gray-900 dark:text-slate-200 text-xs font-medium truncate min-w-0" title={item._name}>{item._name}</span>
  )}
  </div>
- {/* managed inline fields: _visibility and _relKind — controlled by Field Display */}
- {item._visibility && (visibleFields === null || visibleFields.has('_visibility')) && (
- <span className="flex-shrink-0 text-xs text-gray-500 dark:text-slate-400 hidden sm:inline">
- <span className="text-gray-400 dark:text-slate-500">_visibility:</span>{' '}
- <span className="text-gray-800 dark:text-slate-300 font-mono">{item._visibility}</span>
- </span>
- )}
- {relationMeta?._kind && (visibleFields === null || visibleFields.has('_relKind')) && (
- <span className="flex-shrink-0 text-xs text-gray-500 dark:text-slate-400 hidden sm:inline">
- <span className="text-gray-400 dark:text-slate-500">_relKind:</span>{' '}
- <span className="text-gray-800 dark:text-slate-300 font-mono">{relationMeta._kind}</span>
- </span>
- )}
- {/* unmanaged fields inline as key: value pairs */}
- {unmanagedFields.map(([k, v]) => (
- <span key={k} className="flex-shrink-0 text-xs text-gray-500 dark:text-slate-400 hidden sm:inline">
- <span className="text-gray-400 dark:text-slate-500">{k}:</span>{' '}
- <span className="text-gray-800 dark:text-slate-300 font-mono">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
- </span>
- ))}
+ {/* inline field cells — rendered in fieldDisplayOrder to stay in sync with Field Display chips */}
+ {(() => {
+ // Build a unified pool: unmanaged fields + managed inline fields (_visibility, _relKind)
+ const pool = new Map(unmanagedFields) // key → value
+ if (item._visibility && (visibleFields === null || visibleFields.has('_visibility')))
+  pool.set('_visibility', item._visibility)
+ if (relationMeta?._kind && (visibleFields === null || visibleFields.has('_relKind')))
+  pool.set('_relKind', relationMeta._kind)
+
+ // Sort pool entries by fieldDisplayOrder; fall back to insertion order
+ const sorted = [...pool.entries()].sort(([a], [b]) => {
+  if (!fieldDisplayOrder) return 0
+  const ia = fieldDisplayOrder.indexOf(a)
+  const ib = fieldDisplayOrder.indexOf(b)
+  if (ia === -1 && ib === -1) return 0
+  if (ia === -1) return 1
+  if (ib === -1) return -1
+  return ia - ib
+ })
+
+ return sorted.map(([k, v]) => (
+  <span key={k} className="flex-shrink-0 w-24 hidden sm:inline-flex items-center justify-start overflow-hidden border-l border-gray-200 dark:border-slate-700 pl-2">
+  {Array.isArray(v) && v.length > 0 && v.every(isColorValue)
+  ? <ColorSwatchStack colors={v} />
+  : isColorValue(v)
+  ? <ColorSwatch color={v} />
+  : <span className="text-gray-800 dark:text-slate-300 font-mono text-xs truncate" title={typeof v === 'object' ? JSON.stringify(v) : String(v)}>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
+  }
+  </span>
+ ))
+ })()}
  {/* edit button */}
  {onEdit && (
  <button
@@ -1133,6 +1176,7 @@ function ExpandedRowPanel({
  trWhereThroughFieldHighlight, onTrWhereThroughFieldHighlightChange,
  // legacy single-value filters (kept for backwards compat with onFetchTraversal)
  traversalVisibleFields, onTraversalVisibleFieldsChange,
+ fieldDisplayOrder, onFieldDisplayOrderChange,
  onFetchRelation,
  onResolveField, onViewRecord,
  onResolveTraversalField,
@@ -1203,6 +1247,19 @@ function ExpandedRowPanel({
  // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [availableVisibleFields])
 
+ // Sync new fields into fieldDisplayOrder (append new fields while keeping user order)
+ useEffect(() => {
+ if (availableVisibleFields.length === 0) return
+ if (!fieldDisplayOrder) {
+ onFieldDisplayOrderChange(availableVisibleFields)
+ return
+ }
+ const existing = new Set(fieldDisplayOrder)
+ const newFields = availableVisibleFields.filter((f) => !existing.has(f))
+ if (newFields.length > 0) onFieldDisplayOrderChange([...fieldDisplayOrder, ...newFields])
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [availableVisibleFields])
+
  const showToolbar = selectedTraversal && !selectedTraversal.synthetic
 
  // Toolbar: show base tabs always; through tabs only when the OAS declares those parameters
@@ -1216,7 +1273,7 @@ function ExpandedRowPanel({
  { id: 'fieldDisplay', label: 'Field Display', isViewConfig: true },
  ] : []
 
- const effectiveActiveTab = trActiveFilterTab ?? (tabs.length > 0 ? 'fieldDisplay' : null)
+ const effectiveActiveTab = trActiveFilterTab ?? (tabs.length > 0 ? (trHasSetThrough ? 'setsThrough' : 'fieldDisplay') : null)
  const activeTabLabel = tabs.find((t) => t.id === effectiveActiveTab)?.label ?? ''
 
  // refs for dropdown anchors (trigger buttons) and their portalled overlay nodes
@@ -2027,24 +2084,47 @@ function ExpandedRowPanel({
    </span>
   </>)}
 
-  {/* ── Field Display tab (client-side card field toggle) ── */}
+  {/* ── Field Display tab (client-side card field toggle + drag-to-reorder) ── */}
   {effectiveActiveTab === 'fieldDisplay' && (<>
-   {availableVisibleFields.length === 0 ? (
+   {(fieldDisplayOrder ?? availableVisibleFields).length === 0 ? (
    <span className="text-[10px] text-gray-400 dark:text-slate-500 font-mono italic">No data loaded yet.</span>
-   ) : availableVisibleFields.map((f) => {
+   ) : (fieldDisplayOrder ?? availableVisibleFields).map((f, idx) => {
+   const orderedList = fieldDisplayOrder ?? availableVisibleFields
    const active = traversalVisibleFields === null || traversalVisibleFields.has(f)
    const toggle = () => {
     if (traversalVisibleFields === null) {
-    const next = new Set(availableVisibleFields.filter((x) => x !== f))
+    const next = new Set(orderedList.filter((x) => x !== f))
     onTraversalVisibleFieldsChange(next.size === 0 ? null : next)
     } else {
     const next = new Set(traversalVisibleFields)
     if (next.has(f)) { next.delete(f); onTraversalVisibleFieldsChange(next.size === 0 ? null : next) }
-    else { next.add(f); onTraversalVisibleFieldsChange(next.size === availableVisibleFields.length ? null : next) }
+    else { next.add(f); onTraversalVisibleFieldsChange(next.size === orderedList.length ? null : next) }
     }
    }
+   const handleDragStart = (e) => {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(idx))
+   }
+   const handleDrop = (e) => {
+    e.preventDefault()
+    const fromIdx = parseInt(e.dataTransfer.getData('text/plain'), 10)
+    if (isNaN(fromIdx) || fromIdx === idx) return
+    const next = [...orderedList]
+    const [moved] = next.splice(fromIdx, 1)
+    next.splice(idx, 0, moved)
+    onFieldDisplayOrderChange(next)
+   }
+   const handleDragOver = (e) => e.preventDefault()
    return active ? (
-    <span key={f} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 border text-xs font-mono bg-gray-100 dark:bg-slate-800 border-gray-200 dark:border-slate-600 text-gray-700 dark:text-slate-300">
+    <span
+    key={f}
+    draggable
+    onDragStart={handleDragStart}
+    onDrop={handleDrop}
+    onDragOver={handleDragOver}
+    className="inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 border text-xs font-mono bg-gray-100 dark:bg-slate-800 border-gray-200 dark:border-slate-600 text-gray-700 dark:text-slate-300 cursor-grab active:cursor-grabbing select-none"
+    >
+    <svg className="w-2.5 h-2.5 opacity-30 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4 8h16M4 16h16" /></svg>
     {f}
     <button
      type="button"
@@ -2056,16 +2136,25 @@ function ExpandedRowPanel({
     </button>
     </span>
    ) : (
-    <button
+    <span
     key={f}
-    type="button"
-    onClick={toggle}
-    className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 border text-xs font-mono bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-500 line-through hover:text-gray-700 dark:hover:text-slate-300 hover:no-underline transition-colors"
-    aria-label={`Show ${f}`}
+    draggable
+    onDragStart={handleDragStart}
+    onDrop={handleDrop}
+    onDragOver={handleDragOver}
+    className="inline-flex items-center gap-1 pl-1.5 pr-1.5 py-0.5 border text-xs font-mono bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-500 cursor-grab active:cursor-grabbing select-none"
     >
-    {f}
-    <svg className="w-2.5 h-2.5 opacity-60" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+    <svg className="w-2.5 h-2.5 opacity-30 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4 8h16M4 16h16" /></svg>
+    <button
+     type="button"
+     onClick={toggle}
+     className="line-through hover:text-gray-700 dark:hover:text-slate-300 hover:no-underline transition-colors"
+     aria-label={`Show ${f}`}
+    >
+     {f}
     </button>
+    <svg className="w-2.5 h-2.5 opacity-60" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+    </span>
    )
    })}
   </>)}
@@ -2194,6 +2283,7 @@ function ExpandedRowPanel({
       onCopyId={onCopyId}
       onEdit={onViewTraversalItem}
       visibleFields={traversalVisibleFields}
+      fieldDisplayOrder={fieldDisplayOrder}
       onFetchRelation={onFetchRelation}
       recordTypeLabel={traversalItemTypeLabel}
       onResolveField={resolveForItem}
@@ -2587,8 +2677,9 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  const [trWhereThroughFieldHighlight, setTrWhereThroughFieldHighlight] = useState(-1)
  const trWhereThroughClausePanelRef = useRef(null)
  const [trWhereThroughClausePanelRect, setTrWhereThroughClausePanelRect] = useState(null)
- // Traversal card filter state (card-level field display toggle)
+ // Traversal card filter state (card-level field display toggle + display order)
  const [traversalVisibleFields, setTraversalVisibleFields] = useState(null) // null = all, or Set<string>
+ const [fieldDisplayOrder, setFieldDisplayOrder] = useState(null) // null = not yet seeded, or string[]
  const api = useApiClient()
  const hasTraversals = traversals?.length > 0
  const expandedRow = data?.find((r, i) => (r._id ?? i) === expandedRowId) ?? null
@@ -2608,6 +2699,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setSelectedTraversal(null)
  setTraversalData([])
  setTraversalPage(0)
+ setFieldDisplayOrder(null)
  }, [expandedRowId])
 
  // Fetch the full record (no fieldset) when a row is expanded
@@ -3260,6 +3352,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  onTrWhereThroughFieldHighlightChange={setTrWhereThroughFieldHighlight}
  traversalVisibleFields={traversalVisibleFields}
  onTraversalVisibleFieldsChange={setTraversalVisibleFields}
+ fieldDisplayOrder={fieldDisplayOrder}
+ onFieldDisplayOrderChange={setFieldDisplayOrder}
  onFetchRelation={onFetchRelatedRecord}
  onResolveField={onResolveField}
  onResolveTraversalField={onResolveTraversalField}
