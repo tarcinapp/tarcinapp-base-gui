@@ -11,8 +11,8 @@ import VisualFilterBuilder from '../ui/VisualFilterBuilder'
 import VisualWhereFilterBuilder from '../ui/VisualWhereFilterBuilder'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import DateTimePicker from '../ui/DateTimePicker'
-import { buildFilterExprQuery, buildBlockFromKeys, appendBlock, makeOr, makeSet } from '../../utils/filterExpr'
-import { buildWhereFilterQuery, buildWhereBlockFromClauses, appendWhereBlock, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
+import { buildFilterExprQuery, applyExprToQS, buildBlockFromKeys, appendBlock, makeOr, makeSet } from '../../utils/filterExpr'
+import { buildWhereFilterQuery, applyWhereExprToQS, buildWhereBlockFromClauses, appendWhereBlock, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
 
 function buildItemPath(template, id) {
  return template.replace(/\{[^}]+\}/, encodeURIComponent(id))
@@ -679,8 +679,11 @@ export default function ResourcePage() {
  const sortFieldListRef = useRef(null)
  const fieldPickerListRef = useRef(null)
  const whereClausePanelRef = useRef(null)
+ const whereClausePanelPortalRef = useRef(null)
  const whereFieldListRef = useRef(null)
  const [whereClausePanelRect, setWhereClausePanelRect] = useState(null)
+ const setsDropdownPortalRef = useRef(null)
+ const [setsDropdownRect, setSetsDropdownRect] = useState(null)
  const isResizing = useRef(false)
  const resizeStartX = useRef(0)
  const resizeStartWidth = useRef(0)
@@ -926,7 +929,13 @@ export default function ResourcePage() {
 
  useEffect(() => {
  if (!setsDropdownOpen) return undefined
- const handler = (e) => { if (setsDropdownRef.current && !setsDropdownRef.current.contains(e.target)) setSetsDropdownOpen(false) }
+ const rect = setsDropdownRef.current?.getBoundingClientRect()
+ if (rect) setSetsDropdownRect({ top: rect.bottom + window.scrollY, left: rect.left + window.scrollX })
+ const handler = (e) => {
+   const insideAnchor = setsDropdownRef.current?.contains(e.target)
+   const insidePortal = setsDropdownPortalRef.current?.contains(e.target)
+   if (!insideAnchor && !insidePortal) setSetsDropdownOpen(false)
+ }
  document.addEventListener('mousedown', handler)
  return () => document.removeEventListener('mousedown', handler)
  }, [setsDropdownOpen])
@@ -986,7 +995,11 @@ export default function ResourcePage() {
 
  useEffect(() => {
  if (!whereClauseOpen) return undefined
- const handler = (e) => { if (whereClausePanelRef.current && !whereClausePanelRef.current.contains(e.target)) { setWhereClauseOpen(false); setWhereFieldSearch(''); setWhereFieldHighlight(-1) } }
+ const handler = (e) => {
+   const insideAnchor = whereClausePanelRef.current?.contains(e.target)
+   const insidePortal = whereClausePanelPortalRef.current?.contains(e.target)
+   if (!insideAnchor && !insidePortal) { setWhereClauseOpen(false); setWhereFieldSearch(''); setWhereFieldHighlight(-1) }
+ }
  document.addEventListener('mousedown', handler)
  return () => document.removeEventListener('mousedown', handler)
  }, [whereClauseOpen])
@@ -1215,6 +1228,10 @@ export default function ResourcePage() {
  if (filters.filterBuilderExpr) buildFilterExprQuery(qs, filters.filterBuilderExpr)
  // Apply where expression (from advanced toolbar)
  if (filters.whereBuilderExpr) buildWhereFilterQuery(qs, filters.whereBuilderExpr)
+ // Apply setThrough expression — serialized as setThrough[key]=true (or setThrough[key][userIds]=…)
+ if (filters.filterThroughBuilderExpr) applyExprToQS(qs, filters.filterThroughBuilderExpr, 'setThrough')
+ // Apply filterThrough[where] expression — serialized as filterThrough[where][field][op]=value
+ if (filters.whereThroughBuilderExpr) applyWhereExprToQS(qs, filters.whereThroughBuilderExpr, 'filterThrough[where]')
  // Apply sort order (from advanced toolbar)
  if (filters.sortOrder?.length) {
  if (filters.sortOrder.length === 1) {
@@ -1967,7 +1984,7 @@ export default function ResourcePage() {
  <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
  Add Set
  </button>
- {setsDropdownOpen && (() => {
+ {setsDropdownOpen && setsDropdownRect && (() => {
  const doApplySets = (joinOp) => {
  const mp = Object.fromEntries(stagedSetKeys.map((k) => [k, { ...(navItem.setSchemaProps[k] ?? {}), ...(stagedSetMeta[k] ?? {}) }]))
  const block = buildBlockFromKeys(stagedSetKeys, mp, setsInternalOp)
@@ -1975,8 +1992,8 @@ export default function ResourcePage() {
  if (filterBuilderExpr === null) { setFilterBuilderExpr(block) } else { setFilterBuilderExpr((prev) => appendBlock(prev, block, joinOp)) }
  setStagedSetKeys([]); setStagedSetMeta({}); setSetsDropdownOpen(false); setPage(0)
  }
- return (
- <div className="absolute left-0 top-full -mt-px z-30 w-[300px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl">
+ const setsDropdownJsx = (
+ <div ref={setsDropdownPortalRef} className="fixed z-[9999] w-[300px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl" style={{ top: setsDropdownRect.top, left: setsDropdownRect.left }}>
  <div className="p-3 space-y-2 max-h-[260px] overflow-y-auto">
  {Object.entries(navItem.setSchemaProps).map(([key, meta]) => {
  const isStaged = stagedSetKeys.includes(key)
@@ -2028,6 +2045,7 @@ export default function ResourcePage() {
  </div>
  </div>
  )
+ return createPortal(setsDropdownJsx, document.body)
  })()}
  </span>
  </>)}
@@ -2067,7 +2085,7 @@ export default function ResourcePage() {
  setStagedWhereClauses([makeEmptyWhereClause()]); setWhereInternalOp('and'); setWhereClauseOpen(false); setWhereFieldSearch(''); setPage(0)
  }
  return createPortal(
- <div className="fixed z-[9999] w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-[0_8px_32px_-4px_rgba(0,0,0,0.18),0_2px_8px_-2px_rgba(0,0,0,0.12)]" style={whereClausePanelRect ? { top: whereClausePanelRect.top, left: whereClausePanelRect.left } : { top: 0, left: 0 }} onKeyDown={(e) => { if (e.key === 'Enter' && !stagedWhereClauses.some((c) => c._fieldOpen)) { e.preventDefault(); doApply() } }}>
+ <div ref={whereClausePanelPortalRef} className="fixed z-[9999] w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-[0_8px_32px_-4px_rgba(0,0,0,0.18),0_2px_8px_-2px_rgba(0,0,0,0.12)]" style={whereClausePanelRect ? { top: whereClausePanelRect.top, left: whereClausePanelRect.left } : { top: 0, left: 0 }} onKeyDown={(e) => { if (e.key === 'Enter' && !stagedWhereClauses.some((c) => c._fieldOpen || c._valueOpen)) { e.preventDefault(); doApply() } }}>
  <div className="p-3 space-y-2">
  {stagedWhereClauses.map((clause, ci) => {
  const needsSecondValue = WHERE_OP_SECOND_VALUE.has(clause.op)
@@ -2078,6 +2096,25 @@ export default function ResourcePage() {
  const isNumberField = fieldType === 'number'
  const isFieldPickerOpen = clause._fieldOpen ?? false
  const clauseFiltered = whereFieldSearch && isFieldPickerOpen ? availableFields.filter((f) => f.toLowerCase().includes(whereFieldSearch.toLowerCase())) : availableFields
+ const isEqOp = (clause.op === 'eq' || clause.op === 'neq') && clause.field && !isDateTimeField && !enumOptions && !isListOp
+ const isValueOpen = clause._valueOpen ?? false
+ const valueHighlight = clause._valueHighlight ?? -1
+ const valueSuggestions = isEqOp && clause.field ? (() => {
+   const seen = new Set()
+   const q = clause.value?.toLowerCase() ?? ''
+   const results = []
+   for (const row of data) {
+     const v = row[clause.field]
+     if (v === null || v === undefined || v === '') continue
+     const str = String(v)
+     if (!seen.has(str) && str.toLowerCase().includes(q) && str !== clause.value) {
+       seen.add(str)
+       results.push(str)
+       if (results.length >= 8) break
+     }
+   }
+   return results
+ })() : []
  return (
  <div key={clause.id} className="flex flex-col gap-1">
  {/* Row 1: and/or toggle + field picker + operator + value/from input + delete */}
@@ -2137,6 +2174,40 @@ export default function ResourcePage() {
  placeholder="0"
  className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
  />
+ ) : isEqOp ? (
+ <div className="relative min-w-0 flex-1">
+ <input
+ type="text"
+ value={clause.value}
+ onChange={(e) => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value, _valueOpen: true, _valueHighlight: -1 } : c))}
+ onFocus={() => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueOpen: true, _valueHighlight: -1 } : c))}
+ onBlur={() => setTimeout(() => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueOpen: false } : c)), 200)}
+ onKeyDown={(e) => {
+   if (!isValueOpen || valueSuggestions.length === 0) return
+   if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueHighlight: Math.min((c._valueHighlight ?? -1) + 1, valueSuggestions.length - 1) } : c)) }
+   else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueHighlight: Math.max((c._valueHighlight ?? -1) - 1, -1) } : c)) }
+   else if (e.key === 'Enter' && valueHighlight >= 0) { e.preventDefault(); e.stopPropagation(); setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: valueSuggestions[valueHighlight], _valueOpen: false, _valueHighlight: -1 } : c)) }
+   else if (e.key === 'Escape') { e.stopPropagation(); setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueOpen: false, _valueHighlight: -1 } : c)) }
+ }}
+ placeholder="value"
+ className="h-[26px] w-full bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+ />
+ {isValueOpen && valueSuggestions.length > 0 && (
+ <div className="absolute left-0 top-full mt-0.5 z-50 w-full min-w-[140px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl max-h-[160px] overflow-y-auto py-1">
+ {valueSuggestions.map((s, idx) => (
+ <button
+ key={s}
+ type="button"
+ onClick={() => { setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: s, _valueOpen: false, _valueHighlight: -1 } : c)) }}
+ onMouseEnter={() => setStagedWhereClauses((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueHighlight: idx } : c))}
+ className={`w-full text-left px-3 py-1.5 text-xs font-mono transition-colors ${idx === valueHighlight ? 'bg-blue-50 dark:bg-blue-900/30 text-gray-900 dark:text-white' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'}`}
+ >
+ {s}
+ </button>
+ ))}
+ </div>
+ )}
+ </div>
  ) : (
  <input
  type="text"

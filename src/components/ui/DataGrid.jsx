@@ -8,7 +8,7 @@ import { isResolvableValue, isTappUri, parseTappUri } from '../../utils/oasParse
 import VisualFilterBuilder from './VisualFilterBuilder'
 import VisualWhereFilterBuilder from './VisualWhereFilterBuilder'
 import DateTimePicker from './DateTimePicker'
-import { buildBlockFromKeys, appendBlock } from '../../utils/filterExpr'
+import { buildBlockFromKeys, appendBlock, makeSet } from '../../utils/filterExpr'
 import { buildWhereBlockFromClauses, appendWhereBlock, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
 
 // ─── User avatar helpers ───────────────────────────────────────────────────
@@ -1062,6 +1062,27 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, onFe
  )
 }
 
+// Local fallback set-key maps used when the OAS schema has no explicit `properties`
+// on the set/setThrough parameter (i.e., the backend uses additionalProperties:true).
+const FALLBACK_SET_PROPS = {
+  publics:    { isObject: false },
+  privates:   { isObject: false },
+  protecteds: { isObject: false },
+  actives:    { isObject: false },
+  expireds:   { isObject: false },
+  pendings:   { isObject: false },
+  roots:      { isObject: false },
+  owners:     { isObject: true },
+  viewers:    { isObject: true },
+  audience:   { isObject: true },
+}
+// Relation records extend only RecordsCommonBase — no _visibility, no ownership/viewer fields.
+const FALLBACK_SET_THROUGH_PROPS = {
+  actives:    { isObject: false },
+  expireds:   { isObject: false },
+  pendings:   { isObject: false },
+}
+
 function ExpandedRowPanel({
  row, fullRecord, fullRecordLoading,
  traversals, selectedTraversal, onSelectTraversal,
@@ -1097,6 +1118,19 @@ function ExpandedRowPanel({
  trStagedQueryValue, onTrStagedQueryValueChange,
  trStagedQueryRaw, onTrStagedQueryRawChange,
  trQueryInputMode, onTrQueryInputModeChange,
+ // through-filter state: set-through
+ trFilterThroughBuilderExpr, onTrFilterThroughBuilderExprChange,
+ trStagedSetThroughKeys, onTrStagedSetThroughKeysChange,
+ trStagedSetThroughMeta, onTrStagedSetThroughMetaChange,
+ trSetsThroughInternalOp, onTrSetsThroughInternalOpChange,
+ trSetsThroughDropdownOpen, onTrSetsThroughDropdownOpenChange,
+ // through-filter state: where-through
+ trWhereThroughBuilderExpr, onTrWhereThroughBuilderExprChange,
+ trStagedWhereThroughClauses, onTrStagedWhereThroughClausesChange,
+ trWhereThroughInternalOp, onTrWhereThroughInternalOpChange,
+ trWhereThroughClauseOpen, onTrWhereThroughClauseOpenChange,
+ trWhereThroughFieldSearch, onTrWhereThroughFieldSearchChange,
+ trWhereThroughFieldHighlight, onTrWhereThroughFieldHighlightChange,
  // legacy single-value filters (kept for backwards compat with onFetchTraversal)
  traversalVisibleFields, onTraversalVisibleFieldsChange,
  onFetchRelation,
@@ -1121,6 +1155,8 @@ function ExpandedRowPanel({
  const trHasFilterWhere = !!trNavItem?.hasFilterWhere
  const trHasFilterOrder = !!trNavItem?.hasFilterOrder
  const trHasSet = !!(trNavItem?.hasSet && trNavItem?.setSchemaProps)
+ const trHasSetThrough = !!(trNavItem?.hasSetThrough && trNavItem?.setThroughSchemaProps)
+ const trHasFilterThrough = !!trNavItem?.hasFilterThrough
  const trShowFieldSelector = !!trNavItem?.showFieldSelector
 
  // Available fields: union of schema fields + returned data fields
@@ -1156,13 +1192,26 @@ function ExpandedRowPanel({
  // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [traversalData, selectedTraversal?.subResource])
 
+ // Default _relKind to hidden: when it first appears in availableVisibleFields and
+ // traversalVisibleFields is still null (all-visible), seed an explicit Set that
+ // excludes _relKind so the grouping header carries that info instead of the chip.
+ useEffect(() => {
+ if (!availableVisibleFields.includes('_relKind')) return
+ if (traversalVisibleFields !== null) return // user already made an explicit choice
+ const next = new Set(availableVisibleFields.filter((f) => f !== '_relKind'))
+ if (next.size > 0) onTraversalVisibleFieldsChange(next)
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [availableVisibleFields])
+
  const showToolbar = selectedTraversal && !selectedTraversal.synthetic
 
- // Toolbar: always show all tabs regardless of OAS capabilities
+ // Toolbar: show base tabs always; through tabs only when the OAS declares those parameters
  const tabs = showToolbar ? [
  { id: 'where', label: 'Where' },
  { id: 'query', label: 'Query' },
  { id: 'sets', label: 'Sets' },
+ ...(trHasSetThrough ? [{ id: 'setsThrough', label: 'Set Through' }] : []),
+ ...(trHasFilterThrough ? [{ id: 'whereThrough', label: 'Where Through' }] : []),
  { id: 'sort', label: 'Sort' },
  { id: 'fieldDisplay', label: 'Field Display', isViewConfig: true },
  ] : []
@@ -1182,12 +1231,21 @@ function ExpandedRowPanel({
  const trSortFieldListRef = useRef(null)
  const trQueryPanelRef = useRef(null)
  const trQueryPanelPortalRef = useRef(null)
+ // through-filter local refs
+ const trSetsThroughDropdownRef = useRef(null)
+ const trSetsThroughDropdownPortalRef = useRef(null)
+ const trWhereThroughClausePanelRef = useRef(null)
+ const trWhereThroughFieldListRef = useRef(null)
  // portal rects — all dropdowns are rendered via createPortal to escape table stacking context
  const [trTabDropdownRect, setTrTabDropdownRect] = useState(null)
  const [trSetsDropdownRect, setTrSetsDropdownRect] = useState(null)
  const [trWhereClausePanelRect, setTrWhereClausePanelRect] = useState(null)
  const [trSortFieldDropdownRect, setTrSortFieldDropdownRect] = useState(null)
  const [trQueryPanelRect, setTrQueryPanelRect] = useState(null)
+ const [trSetsThroughDropdownRect, setTrSetsThroughDropdownRect] = useState(null)
+ const [trWhereThroughClausePanelRect, setTrWhereThroughClausePanelRect] = useState(null)
+ // kind-group collapse state: Set of _kind values that are currently collapsed
+ const [collapsedKinds, setCollapsedKinds] = useState(new Set())
 
  // compute portal position on open; close on outside click
  // IMPORTANT: check BOTH the anchor ref AND the portal node — the portalled element is not a
@@ -1251,6 +1309,27 @@ function ExpandedRowPanel({
  return () => document.removeEventListener('mousedown', handler)
  }, [trQueryPanelOpen, onTrQueryPanelOpenChange])
 
+ // Set Through dropdown portal positioning + outside-click
+ useEffect(() => {
+ if (!trSetsThroughDropdownOpen) return undefined
+ const rect = trSetsThroughDropdownRef.current?.getBoundingClientRect()
+ if (rect) setTrSetsThroughDropdownRect({ top: rect.bottom + window.scrollY, left: rect.left + window.scrollX })
+ const handler = (e) => {
+  const insideAnchor = trSetsThroughDropdownRef.current?.contains(e.target)
+  const insidePortal = trSetsThroughDropdownPortalRef.current?.contains(e.target)
+  if (!insideAnchor && !insidePortal) onTrSetsThroughDropdownOpenChange(false)
+ }
+ document.addEventListener('mousedown', handler)
+ return () => document.removeEventListener('mousedown', handler)
+ }, [trSetsThroughDropdownOpen, onTrSetsThroughDropdownOpenChange])
+
+ // Where Through panel rect tracking
+ useEffect(() => {
+ if (!trWhereThroughClauseOpen) return undefined
+ const rect = trWhereThroughClausePanelRef.current?.getBoundingClientRect()
+ if (rect) setTrWhereThroughClausePanelRect({ top: rect.bottom + window.scrollY, left: rect.left + window.scrollX })
+ }, [trWhereThroughClauseOpen])
+
  // Reset toolbar when traversal selection changes
  useEffect(() => {
  onTrActiveFilterTabChange(null)
@@ -1276,6 +1355,20 @@ function ExpandedRowPanel({
  onTrStagedQueryValueChange('')
  onTrStagedQueryRawChange('')
  onTrQueryInputModeChange('kv')
+ // reset through-filter state; seed actives as default if traversal supports setThrough
+ const defaultSetThrough = selectedTraversal?.hasSetThrough ? makeSet('actives') : null
+ onTrFilterThroughBuilderExprChange(defaultSetThrough)
+ onTrStagedSetThroughKeysChange([])
+ onTrStagedSetThroughMetaChange({})
+ onTrSetsThroughInternalOpChange('or')
+ onTrSetsThroughDropdownOpenChange(false)
+ onTrWhereThroughBuilderExprChange(null)
+ onTrStagedWhereThroughClausesChange([])
+ onTrWhereThroughInternalOpChange('and')
+ onTrWhereThroughClauseOpenChange(false)
+ onTrWhereThroughFieldSearchChange('')
+ onTrWhereThroughFieldHighlightChange(-1)
+ setCollapsedKinds(new Set())
  // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [selectedTraversal?.subResource])
 
@@ -1313,7 +1406,7 @@ function ExpandedRowPanel({
 
  {/* Search & view options toolbar — always visible for real (non-synthetic) traversals */}
  {showToolbar && tabs.length > 0 && (
- <div className="relative z-10 border-b border-gray-200 dark:border-slate-800">
+ <div className="relative z-10 border-b border-gray-200 dark:border-slate-800 shadow-sm">
   <div className="relative flex flex-wrap items-center gap-1.5 px-3 py-1.5 pr-10 bg-white dark:bg-slate-800 min-w-0">
   {/* Tab label dropdown */}
   <span className="relative inline-flex items-center shrink-0" ref={trTabDropdownRef}>
@@ -1334,11 +1427,13 @@ function ExpandedRowPanel({
    <div ref={trTabDropdownPortalRef} className="fixed z-[9999] w-44 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl" style={{ top: trTabDropdownRect.top, left: trTabDropdownRect.left }} role="listbox" aria-label="Select section">
     {tabs.map((tab, tabIdx) => {
     const tabHasContent =
-     (tab.id === 'sets'        && trFilterBuilderExpr !== null) ||
-     (tab.id === 'where'       && trWhereBuilderExpr !== null) ||
-     (tab.id === 'query'       && trCustomQueryParams.length > 0) ||
-     (tab.id === 'sort'        && trSortOrder.length > 0) ||
-     (tab.id === 'fieldDisplay' && traversalVisibleFields !== null)
+     (tab.id === 'sets'         && trFilterBuilderExpr !== null) ||
+     (tab.id === 'where'        && trWhereBuilderExpr !== null) ||
+     (tab.id === 'query'        && trCustomQueryParams.length > 0) ||
+     (tab.id === 'sort'         && trSortOrder.length > 0) ||
+     (tab.id === 'fieldDisplay' && traversalVisibleFields !== null) ||
+     (tab.id === 'setsThrough'  && trFilterThroughBuilderExpr !== null) ||
+     (tab.id === 'whereThrough' && trWhereThroughBuilderExpr !== null)
     const isFirstViewConfig = tab.isViewConfig && (tabIdx === 0 || !tabs[tabIdx - 1].isViewConfig)
     return (
      <div key={tab.id}>
@@ -1471,7 +1566,7 @@ function ExpandedRowPanel({
     onTrStagedWhereClausesChange([trMakeEmptyWhereClause()]); onTrWhereInternalOpChange('and'); onTrWhereClauseOpenChange(false); onTrWhereFieldSearchChange('')
    }
    return createPortal(
-    <div className="fixed z-[9999] w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-[0_8px_32px_-4px_rgba(0,0,0,0.18),0_2px_8px_-2px_rgba(0,0,0,0.12)]" style={trWhereClausePanelRect ? { top: trWhereClausePanelRect.top, left: trWhereClausePanelRect.left } : { top: 0, left: 0 }} onKeyDown={(e) => { if (e.key === 'Enter' && !trStagedWhereClauses.some((c) => c._fieldOpen)) { e.preventDefault(); doApply() } }}>
+    <div className="fixed z-[9999] w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-[0_8px_32px_-4px_rgba(0,0,0,0.18),0_2px_8px_-2px_rgba(0,0,0,0.12)]" style={trWhereClausePanelRect ? { top: trWhereClausePanelRect.top, left: trWhereClausePanelRect.left } : { top: 0, left: 0 }} onKeyDown={(e) => { if (e.key === 'Enter' && !trStagedWhereClauses.some((c) => c._fieldOpen || c._valueOpen)) { e.preventDefault(); doApply() } }}>
     <div className="p-3 space-y-2">
      {trStagedWhereClauses.map((clause, ci) => {
      const needsSecondValue = TR_WHERE_OP_SECOND_VALUE.has(clause.op)
@@ -1482,6 +1577,25 @@ function ExpandedRowPanel({
      const isNumberField = fieldType === 'number'
      const isFieldPickerOpen = clause._fieldOpen ?? false
      const clauseFiltered = trWhereFieldSearch && isFieldPickerOpen ? availableFields.filter((f) => f.toLowerCase().includes(trWhereFieldSearch.toLowerCase())) : availableFields
+     const isEqOp = (clause.op === 'eq' || clause.op === 'neq') && clause.field && !isDateTimeField && !enumOptions && !isListOp
+     const isValueOpen = clause._valueOpen ?? false
+     const valueHighlight = clause._valueHighlight ?? -1
+     const valueSuggestions = isEqOp && clause.field ? (() => {
+      const seen = new Set()
+      const q = clause.value?.toLowerCase() ?? ''
+      const results = []
+      for (const row of traversalData) {
+       const v = row[clause.field]
+       if (v === null || v === undefined || v === '') continue
+       const str = String(v)
+       if (!seen.has(str) && str.toLowerCase().includes(q) && str !== clause.value) {
+        seen.add(str)
+        results.push(str)
+        if (results.length >= 8) break
+       }
+      }
+      return results
+     })() : []
      return (
       <div key={clause.id} className="flex flex-col gap-1">
       <div className="flex items-center gap-1.5">
@@ -1526,6 +1640,40 @@ function ExpandedRowPanel({
        </select>
        ) : isNumberField ? (
        <input type="number" value={clause.value} onChange={(e) => onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))} placeholder="0" className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500" />
+       ) : isEqOp ? (
+       <div className="relative min-w-0 flex-1">
+        <input
+        type="text"
+        value={clause.value}
+        onChange={(e) => onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value, _valueOpen: true, _valueHighlight: -1 } : c))}
+        onFocus={() => onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueOpen: true, _valueHighlight: -1 } : c))}
+        onBlur={() => setTimeout(() => onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueOpen: false } : c)), 200)}
+        onKeyDown={(e) => {
+         if (!isValueOpen || valueSuggestions.length === 0) return
+         if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueHighlight: Math.min((c._valueHighlight ?? -1) + 1, valueSuggestions.length - 1) } : c)) }
+         else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueHighlight: Math.max((c._valueHighlight ?? -1) - 1, -1) } : c)) }
+         else if (e.key === 'Enter' && valueHighlight >= 0) { e.preventDefault(); e.stopPropagation(); onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: valueSuggestions[valueHighlight], _valueOpen: false, _valueHighlight: -1 } : c)) }
+         else if (e.key === 'Escape') { e.stopPropagation(); onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueOpen: false, _valueHighlight: -1 } : c)) }
+        }}
+        placeholder="value"
+        className="h-[26px] w-full bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        />
+        {isValueOpen && valueSuggestions.length > 0 && (
+        <div className="absolute left-0 top-full mt-0.5 z-50 w-full min-w-[140px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl max-h-[160px] overflow-y-auto py-1">
+         {valueSuggestions.map((s, idx) => (
+         <button
+          key={s}
+          type="button"
+          onClick={() => { onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: s, _valueOpen: false, _valueHighlight: -1 } : c)) }}
+          onMouseEnter={() => onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _valueHighlight: idx } : c))}
+          className={`w-full text-left px-3 py-1.5 text-xs font-mono transition-colors ${idx === valueHighlight ? 'bg-blue-50 dark:bg-blue-900/30 text-gray-900 dark:text-white' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'}`}
+         >
+          {s}
+         </button>
+         ))}
+        </div>
+        )}
+       </div>
        ) : (
        <input type="text" value={clause.value} onChange={(e) => onTrStagedWhereClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))} placeholder={isListOp ? 'v1, v2, v3' : 'value'} className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500" />
        )}
@@ -1611,6 +1759,199 @@ function ExpandedRowPanel({
       </button>
       )
      })}
+    </div>
+    </div>
+   , document.body)
+   })()}
+   </span>
+  </>)}
+
+  {/* ── Set Through tab ── */}
+  {effectiveActiveTab === 'setsThrough' && (<>
+   {trFilterThroughBuilderExpr ? (
+   <VisualFilterBuilder inline expr={trFilterThroughBuilderExpr} onChange={(next) => onTrFilterThroughBuilderExprChange(next)} />
+   ) : null}
+   <span className="relative inline-flex items-center" ref={trSetsThroughDropdownRef}>
+   <button type="button" onClick={() => { onTrSetsThroughDropdownOpenChange((v) => { if (!v) { onTrStagedSetThroughKeysChange([]); onTrStagedSetThroughMetaChange({}) } return !v }) }} className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 border text-xs font-mono bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-600 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:border-gray-400 dark:hover:border-slate-500 transition-colors">
+   <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+   Add Set Through
+   </button>
+   {trSetsThroughDropdownOpen && trSetsThroughDropdownRect && (() => {
+   const effectiveSetThroughSchemaProps = trNavItem?.setThroughSchemaProps ?? FALLBACK_SET_THROUGH_PROPS
+   const doApplySetThrough = (joinOp) => {
+    const mp = Object.fromEntries(trStagedSetThroughKeys.map((k) => [k, { ...(effectiveSetThroughSchemaProps[k] ?? {}), ...(trStagedSetThroughMeta[k] ?? {}) }]))
+    const block = buildBlockFromKeys(trStagedSetThroughKeys, mp, trSetsThroughInternalOp)
+    if (!block) return
+    if (trFilterThroughBuilderExpr === null) { onTrFilterThroughBuilderExprChange(block) } else { onTrFilterThroughBuilderExprChange((prev) => appendBlock(prev, block, joinOp)) }
+    onTrStagedSetThroughKeysChange([]); onTrStagedSetThroughMetaChange({}); onTrSetsThroughDropdownOpenChange(false)
+   }
+   return createPortal(
+    <div ref={trSetsThroughDropdownPortalRef} className="fixed z-[9999] w-[300px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl" style={{ top: trSetsThroughDropdownRect.top, left: trSetsThroughDropdownRect.left }}>
+    <div className="p-3 space-y-2 max-h-[260px] overflow-y-auto">
+     {Object.entries(effectiveSetThroughSchemaProps).map(([key, meta]) => {
+     const isStaged = trStagedSetThroughKeys.includes(key)
+     return (
+      <div key={key}>
+      <label className="flex items-center gap-2 cursor-pointer group/setopt">
+       <input type="checkbox" checked={isStaged} onChange={() => { onTrStagedSetThroughKeysChange((prev) => prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]); if (isStaged) { onTrStagedSetThroughMetaChange((prev) => { const next = { ...prev }; delete next[key]; return next }) } else if (meta.isObject) { onTrStagedSetThroughMetaChange((prev) => ({ ...prev, [key]: { userIds: '', groupIds: '' } })) } }} className="w-3.5 h-3.5 accent-blue-500 cursor-pointer flex-shrink-0" />
+       <span className={`text-xs font-mono ${isStaged ? 'text-blue-400' : 'text-gray-700 dark:text-slate-300 group-hover/setopt:text-gray-900 dark:group-hover/setopt:text-white'}`}>{key}</span>
+      </label>
+      {isStaged && meta.isObject && (
+       <div className="ml-5 mt-2 space-y-2">
+       <div>
+        <p className="text-[10px] text-gray-400 dark:text-slate-500 mb-0.5">userIds</p>
+        <input type="text" value={trStagedSetThroughMeta[key]?.userIds ?? ''} onChange={(e) => onTrStagedSetThroughMetaChange((prev) => ({ ...prev, [key]: { ...prev[key], userIds: e.target.value } }))} placeholder="user-id-1" className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-700 px-2 py-1 text-xs text-gray-800 dark:text-slate-200 font-mono focus:outline-none focus:ring-1 focus:ring-blue-500" />
+       </div>
+       <div>
+        <p className="text-[10px] text-gray-400 dark:text-slate-500 mb-0.5">groupIds</p>
+        <input type="text" value={trStagedSetThroughMeta[key]?.groupIds ?? ''} onChange={(e) => onTrStagedSetThroughMetaChange((prev) => ({ ...prev, [key]: { ...prev[key], groupIds: e.target.value } }))} placeholder="group-id-1" className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-700 px-2 py-1 text-xs text-gray-800 dark:text-slate-200 font-mono focus:outline-none focus:ring-1 focus:ring-blue-500" />
+       </div>
+       </div>
+      )}
+      </div>
+     )
+     })}
+    </div>
+    <div className="flex items-center gap-2 px-3 py-2 border-t border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-950">
+     <div className="flex items-center gap-1 flex-shrink-0">
+     {['and', 'or'].map((op) => (
+      <button key={op} type="button" onClick={() => onTrSetsThroughInternalOpChange(op)} className={`px-1.5 py-0.5 text-[10px] font-mono font-bold uppercase border transition-colors ${trSetsThroughInternalOp === op ? 'bg-blue-600 border-blue-600 text-white' : 'border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'}`}>{op}</button>
+     ))}
+     <span className="text-[10px] text-gray-400 dark:text-slate-500 font-mono ml-1">join with</span>
+     </div>
+     <div className="ml-auto flex items-center gap-1.5">
+     {trFilterThroughBuilderExpr === null ? (
+      <button type="button" disabled={trStagedSetThroughKeys.length === 0} onClick={() => doApplySetThrough('and')} className="h-[26px] px-3 text-xs bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed">Apply</button>
+     ) : (
+      <>
+      <button type="button" disabled={trStagedSetThroughKeys.length === 0} onClick={() => doApplySetThrough('and')} className="h-[26px] px-3 text-xs bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed">+ and</button>
+      <button type="button" disabled={trStagedSetThroughKeys.length === 0} onClick={() => doApplySetThrough('or')} className="h-[26px] px-3 text-xs bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed">+ or</button>
+      </>
+     )}
+     </div>
+    </div>
+    </div>
+   , document.body)
+   })()}
+   </span>
+  </>)}
+
+  {/* ── Where Through tab ── */}
+  {effectiveActiveTab === 'whereThrough' && (<>
+   {trWhereThroughBuilderExpr ? (
+   <VisualWhereFilterBuilder inline expr={trWhereThroughBuilderExpr} onChange={(next) => onTrWhereThroughBuilderExprChange(next)} />
+   ) : null}
+   <span className="relative inline-flex items-center" ref={trWhereThroughClausePanelRef}>
+   <button type="button" onClick={() => { onTrWhereThroughClauseOpenChange((v) => { if (!v) { onTrStagedWhereThroughClausesChange([trMakeEmptyWhereClause()]); onTrWhereThroughInternalOpChange('and'); onTrWhereThroughFieldSearchChange(''); onTrWhereThroughFieldHighlightChange(-1) } return !v }) }} className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 border text-xs font-mono bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-600 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:border-gray-400 dark:hover:border-slate-500 transition-colors">
+   <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+   Add Where Through Clause
+   </button>
+   {trWhereThroughClauseOpen && (() => {
+   // The relation model fields are managed fields; offer the standard managed set
+   const throughFields = ['_kind', '_validFromDateTime', '_validUntilDateTime', '_createdDateTime', '_lastUpdatedDateTime', '_createdBy', '_lastUpdatedBy']
+   const whereThFiltered = trWhereThroughFieldSearch ? throughFields.filter((f) => f.toLowerCase().includes(trWhereThroughFieldSearch.toLowerCase())) : throughFields
+   const whereThNavigable = whereThFiltered.map((_, i) => i)
+   const handleWhereThroughFieldKeyDown = (clauseId) => (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); onTrWhereThroughFieldHighlightChange((prev) => { const cur = whereThNavigable.indexOf(prev); return whereThNavigable[cur + 1] ?? whereThNavigable[0] ?? -1 }) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); onTrWhereThroughFieldHighlightChange((prev) => { const cur = whereThNavigable.indexOf(prev); return whereThNavigable[cur - 1] ?? whereThNavigable[whereThNavigable.length - 1] ?? -1 }) }
+    else if (e.key === 'Enter') { e.preventDefault(); const f = whereThFiltered[trWhereThroughFieldHighlight]; if (f) { onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clauseId ? { ...c, field: f, _fieldOpen: false } : c)); onTrWhereThroughFieldSearchChange(''); onTrWhereThroughFieldHighlightChange(-1) } }
+    else if (e.key === 'Escape') { onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clauseId ? { ...c, _fieldOpen: false } : c)); onTrWhereThroughFieldSearchChange(''); onTrWhereThroughFieldHighlightChange(-1) }
+   }
+   const doApplyThrough = () => {
+    const block = buildWhereBlockFromClauses(trStagedWhereThroughClauses, trWhereThroughInternalOp)
+    if (!block) return
+    if (trWhereThroughBuilderExpr === null) { onTrWhereThroughBuilderExprChange(block) } else { onTrWhereThroughBuilderExprChange((prev) => appendWhereBlock(prev, block, 'and')) }
+    onTrStagedWhereThroughClausesChange([trMakeEmptyWhereClause()]); onTrWhereThroughInternalOpChange('and'); onTrWhereThroughClauseOpenChange(false); onTrWhereThroughFieldSearchChange('')
+   }
+   return createPortal(
+    <div className="fixed z-[9999] w-[520px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-[0_8px_32px_-4px_rgba(0,0,0,0.18),0_2px_8px_-2px_rgba(0,0,0,0.12)]" style={trWhereThroughClausePanelRect ? { top: trWhereThroughClausePanelRect.top, left: trWhereThroughClausePanelRect.left } : { top: 0, left: 0 }} onKeyDown={(e) => { if (e.key === 'Enter' && !trStagedWhereThroughClauses.some((c) => c._fieldOpen || c._valueOpen)) { e.preventDefault(); doApplyThrough() } }}>
+    <div className="px-3 pt-2.5 pb-1 border-b border-gray-100 dark:border-slate-800 bg-gray-50 dark:bg-slate-900/60">
+     <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">Filter on the relation (join-table) object</p>
+    </div>
+    <div className="p-3 space-y-2">
+     {trStagedWhereThroughClauses.map((clause, ci) => {
+     const needsSecondValue = TR_WHERE_OP_SECOND_VALUE.has(clause.op)
+     const isListOp = clause.op === 'inq' || clause.op === 'nin'
+     const fieldType = trGetFieldType(clause.field, null)
+     const isDateTimeField = fieldType === 'datetime'
+     const enumOptions = clause.field === '_kind' ? null : null
+     const isNumberField = fieldType === 'number'
+     const isFieldPickerOpen = clause._fieldOpen ?? false
+     const clauseFiltered = trWhereThroughFieldSearch && isFieldPickerOpen ? throughFields.filter((f) => f.toLowerCase().includes(trWhereThroughFieldSearch.toLowerCase())) : throughFields
+     return (
+      <div key={clause.id} className="flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
+       {ci > 0 && (
+       <div className="flex items-center gap-1 flex-shrink-0">
+        {['and', 'or'].map((op) => (
+        <button key={op} type="button" onClick={() => onTrWhereThroughInternalOpChange(op)} className={`px-1.5 py-0.5 text-[10px] font-mono font-bold uppercase border transition-colors ${trWhereThroughInternalOp === op ? 'bg-blue-600 border-blue-600 text-white' : 'border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'}`}>{op}</button>
+        ))}
+       </div>
+       )}
+       <div className="relative w-[140px] flex-shrink-0">
+       <button type="button" onClick={() => { onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, _fieldOpen: !isFieldPickerOpen } : { ...c, _fieldOpen: false })); onTrWhereThroughFieldSearchChange(''); onTrWhereThroughFieldHighlightChange(-1) }} className={`w-full h-[26px] flex items-center justify-between px-2 text-xs font-mono border transition-colors ${clause.field ? 'bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200' : 'bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-500'} hover:border-gray-400 dark:hover:border-slate-500`}>
+        <span className="truncate">{clause.field || 'field…'}</span>
+        <svg className="w-3 h-3 flex-shrink-0 ml-1 text-gray-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+       </button>
+       {isFieldPickerOpen && (
+        <div className="absolute left-0 top-full mt-0.5 z-40 w-[180px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl">
+        <div className="px-2 py-1.5 border-b border-gray-200 dark:border-slate-700">
+         <input type="text" autoFocus value={trWhereThroughFieldSearch} onChange={(e) => { onTrWhereThroughFieldSearchChange(e.target.value); onTrWhereThroughFieldHighlightChange(-1) }} onKeyDown={handleWhereThroughFieldKeyDown(clause.id)} placeholder="Search fields…" className="w-full h-[24px] px-2 text-xs bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
+        </div>
+        <div ref={trWhereThroughFieldListRef} className="overflow-y-auto max-h-[160px] py-1">
+         {clauseFiltered.length === 0
+         ? <p className="px-3 py-2 text-xs text-gray-400 dark:text-slate-500">No match.</p>
+         : clauseFiltered.map((f, idx) => (
+          <button key={f} type="button" onClick={() => { const ft = trGetFieldType(f, null); const autoOp = ft === 'datetime' ? 'between' : clause.op; onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, field: f, op: autoOp, _fieldOpen: false } : c)); onTrWhereThroughFieldSearchChange(''); onTrWhereThroughFieldHighlightChange(-1) }} onMouseEnter={() => onTrWhereThroughFieldHighlightChange(idx)} className={`w-full text-left px-3 py-1.5 text-xs font-mono transition-colors ${idx === trWhereThroughFieldHighlight ? 'bg-blue-50 dark:bg-blue-900/30 text-gray-900 dark:text-white' : 'text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white'}`}>
+          {f}
+          </button>
+         ))}
+        </div>
+        </div>
+       )}
+       </div>
+       <select value={clause.op} onChange={(e) => onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, op: e.target.value } : c))} className="h-[26px] w-[110px] flex-shrink-0 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500">
+       {WHERE_OPERATOR_OPTIONS.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
+       </select>
+       {isDateTimeField ? (
+       <DateTimePicker value={clause.value} onChange={(v) => onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: v } : c))} placeholder={needsSecondValue ? 'from date & time…' : 'date & time…'} />
+       ) : (
+       <input type="text" value={clause.value} onChange={(e) => onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value: e.target.value } : c))} placeholder={isListOp ? 'v1, v2, v3' : 'value'} className="h-[26px] min-w-0 flex-1 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500" />
+       )}
+       {trStagedWhereThroughClauses.length > 1 && (
+       <button type="button" onClick={() => onTrStagedWhereThroughClausesChange((prev) => prev.filter((c) => c.id !== clause.id))} className="flex-shrink-0 text-slate-400 hover:text-rose-400 transition-colors" aria-label="Remove clause">
+        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+       </button>
+       )}
+      </div>
+      {needsSecondValue && (
+       <div className="flex items-center pl-[262px]">
+       {isDateTimeField ? (
+        <DateTimePicker value={clause.value2} onChange={(v) => onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value2: v } : c))} placeholder="to date & time…" />
+       ) : (
+        <input type="text" value={clause.value2} onChange={(e) => onTrStagedWhereThroughClausesChange((prev) => prev.map((c) => c.id === clause.id ? { ...c, value2: e.target.value } : c))} placeholder="to" className="h-[26px] min-w-0 w-[90px] bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 px-2 text-xs text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500" />
+       )}
+       </div>
+      )}
+      </div>
+     )
+     })}
+    </div>
+    <div className="flex items-center gap-2 px-3 py-2 border-t border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-950">
+     <button type="button" onClick={() => { onTrStagedWhereThroughClausesChange((prev) => [...prev, trMakeEmptyWhereClause()]); onTrWhereThroughFieldSearchChange(''); onTrWhereThroughFieldHighlightChange(-1) }} className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 border text-xs font-mono bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-600 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white hover:border-gray-400 dark:hover:border-slate-500 transition-colors">
+     <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+     Add Clause
+     </button>
+     <div className="ml-auto flex items-center gap-1.5">
+     {trWhereThroughBuilderExpr === null ? (
+      <button type="button" onClick={doApplyThrough} className="h-[26px] px-3 text-xs bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors">Apply</button>
+     ) : (
+      <>
+      <button type="button" onClick={() => { const block = buildWhereBlockFromClauses(trStagedWhereThroughClauses, trWhereThroughInternalOp); if (!block) return; onTrWhereThroughBuilderExprChange((prev) => appendWhereBlock(prev, block, 'and')); onTrStagedWhereThroughClausesChange([trMakeEmptyWhereClause()]); onTrWhereThroughInternalOpChange('and'); onTrWhereThroughClauseOpenChange(false); onTrWhereThroughFieldSearchChange('') }} className="h-[26px] px-3 text-xs bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors">+ and</button>
+      <button type="button" onClick={() => { const block = buildWhereBlockFromClauses(trStagedWhereThroughClauses, trWhereThroughInternalOp); if (!block) return; onTrWhereThroughBuilderExprChange((prev) => appendWhereBlock(prev, block, 'or')); onTrStagedWhereThroughClausesChange([trMakeEmptyWhereClause()]); onTrWhereThroughInternalOpChange('and'); onTrWhereThroughClauseOpenChange(false); onTrWhereThroughFieldSearchChange('') }} className="h-[26px] px-3 text-xs bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors">+ or</button>
+      </>
+     )}
+     </div>
     </div>
     </div>
    , document.body)
@@ -1742,9 +2083,13 @@ function ExpandedRowPanel({
     ? () => { onTrSortOrderChange([]) }
    : effectiveActiveTab === 'fieldDisplay' && traversalVisibleFields !== null
     ? () => { onTraversalVisibleFieldsChange(null) }
+   : effectiveActiveTab === 'setsThrough'  && trFilterThroughBuilderExpr !== null
+    ? () => { onTrFilterThroughBuilderExprChange(null) }
+   : effectiveActiveTab === 'whereThrough' && trWhereThroughBuilderExpr !== null
+    ? () => { onTrWhereThroughBuilderExprChange(null); onTrStagedWhereThroughClausesChange([]); onTrWhereThroughInternalOpChange('and') }
    : null
    if (!clearClick) return null
-   const labels = { sets: 'Clear set filter', where: 'Clear where filter', query: 'Clear query params', sort: 'Clear sort order', fieldDisplay: 'Reset field display' }
+   const labels = { sets: 'Clear set filter', where: 'Clear where filter', query: 'Clear query params', sort: 'Clear sort order', fieldDisplay: 'Reset field display', setsThrough: 'Clear set through filter', whereThrough: 'Clear where through filter' }
    return (
    <button
     type="button"
@@ -1790,39 +2135,81 @@ function ExpandedRowPanel({
  <div className="flex items-center justify-center py-8 text-gray-400 dark:text-slate-500 text-xs">
  No {selectedTraversal.label} found.
  </div>
- ) : (
- <div>
- <div className="px-3 py-2.5 flex flex-col gap-2 bg-gray-50 dark:bg-slate-900/60">
- {traversalData.map((item, idx) => {
- // Build a resolver bound to this traversal's path template.
- // This ensures the lookup uses the traversal resource's own item endpoint
- // (e.g. /lists/bookshelves/{id}) rather than the parent resource's endpoint.
+ ) : (() => {
+ // Group items by their _relationMetadata._kind (null / undefined → '' bucket)
+ const groups = []
+ const kindIndex = new Map()
+ for (const item of traversalData) {
+  const kind = item._relationMetadata?._kind ?? ''
+  if (!kindIndex.has(kind)) { kindIndex.set(kind, groups.length); groups.push({ kind, items: [] }) }
+  groups[kindIndex.get(kind)].items.push(item)
+ }
+ const hasKinds = groups.some((g) => g.kind !== '')
  const traversalPathTemplate = selectedTraversal?.pathTemplate
- const syntheticItemTemplate = selectedTraversal?.synthetic ? item?._resolveItemPathTemplate : null
- const resolveForItem = onResolveFieldWithTemplate && syntheticItemTemplate
- ? (fieldKey, rows) => onResolveFieldWithTemplate(fieldKey, rows, syntheticItemTemplate)
- : onResolveTraversalField && traversalPathTemplate
- ? (fieldKey, rows) => onResolveTraversalField(fieldKey, rows, traversalPathTemplate)
- : onResolveField
  return (
- <RelatedItemCard
- key={item._id ?? idx}
- item={item}
- copiedId={copiedId}
- onCopyId={onCopyId}
- onEdit={onViewTraversalItem}
- visibleFields={traversalVisibleFields}
- onFetchRelation={onFetchRelation}
- recordTypeLabel={traversalItemTypeLabel}
- onResolveField={resolveForItem}
- onViewRecord={onViewRecord}
- forceExpanded={selectedTraversal?.synthetic && traversalData.length === 1}
- />
+ <div>
+  {groups.map((group) => {
+  const isCollapsed = collapsedKinds.has(group.kind)
+  const toggleCollapse = () => setCollapsedKinds((prev) => {
+   const next = new Set(prev)
+   if (next.has(group.kind)) next.delete(group.kind); else next.add(group.kind)
+   return next
+  })
+  return (
+   <div key={group.kind}>
+   {hasKinds && (
+    <div className="flex items-center gap-1.5 px-3 pt-5 pb-1.5 bg-gray-50 dark:bg-slate-900/60">
+    <span className="text-[10px] font-semibold tracking-wide text-gray-400 dark:text-slate-500 font-mono select-none">
+     {group.kind
+      ? group.kind.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+      : <span className="italic font-normal">No kind</span>}
+    </span>
+    <button
+     type="button"
+     onClick={toggleCollapse}
+     className="flex items-center justify-center w-4 h-4 text-gray-300 dark:text-slate-600 hover:text-gray-600 dark:hover:text-slate-300 transition-colors"
+     aria-label={isCollapsed ? `Expand ${group.kind || 'ungrouped'}` : `Collapse ${group.kind || 'ungrouped'}`}
+     title={isCollapsed ? 'Expand group' : 'Collapse group'}
+    >
+     <svg className="w-3 h-3 transition-transform" style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }} fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true">
+     <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+     </svg>
+    </button>
+    </div>
+   )}
+   {!isCollapsed && (
+    <div className="px-3 pb-2 pt-0 flex flex-col gap-2 bg-gray-50 dark:bg-slate-900/60">
+    {group.items.map((item, idx) => {
+     const syntheticItemTemplate = selectedTraversal?.synthetic ? item?._resolveItemPathTemplate : null
+     const resolveForItem = onResolveFieldWithTemplate && syntheticItemTemplate
+     ? (fieldKey, rows) => onResolveFieldWithTemplate(fieldKey, rows, syntheticItemTemplate)
+     : onResolveTraversalField && traversalPathTemplate
+     ? (fieldKey, rows) => onResolveTraversalField(fieldKey, rows, traversalPathTemplate)
+     : onResolveField
+     return (
+     <RelatedItemCard
+      key={item._id ?? idx}
+      item={item}
+      copiedId={copiedId}
+      onCopyId={onCopyId}
+      onEdit={onViewTraversalItem}
+      visibleFields={traversalVisibleFields}
+      onFetchRelation={onFetchRelation}
+      recordTypeLabel={traversalItemTypeLabel}
+      onResolveField={resolveForItem}
+      onViewRecord={onViewRecord}
+      forceExpanded={selectedTraversal?.synthetic && traversalData.length === 1}
+     />
+     )
+    })}
+    </div>
+   )}
+   </div>
+  )
+  })}
+ </div>
  )
- })}
- </div>
- </div>
- )}
+ })()}
  {!selectedTraversal?.synthetic && (
  <div className="flex items-center gap-2 px-4 pt-2 pb-2.5 border-t border-gray-100 dark:border-slate-800/70 bg-gray-50 dark:bg-slate-900/60">
  {/* Action buttons — left */}
@@ -2182,6 +2569,24 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  const [trStagedQueryValue, setTrStagedQueryValue] = useState('')
  const [trStagedQueryRaw, setTrStagedQueryRaw] = useState('')
  const [trQueryInputMode, setTrQueryInputMode] = useState('kv')
+ // through-filter state: set-through (relation-object set filter)
+ const [trFilterThroughBuilderExpr, setTrFilterThroughBuilderExpr] = useState(null)
+ const [trStagedSetThroughKeys, setTrStagedSetThroughKeys] = useState([])
+ const [trStagedSetThroughMeta, setTrStagedSetThroughMeta] = useState({})
+ const [trSetsThroughInternalOp, setTrSetsThroughInternalOp] = useState('or')
+ const [trSetsThroughDropdownOpen, setTrSetsThroughDropdownOpen] = useState(false)
+ const trSetsThroughDropdownRef = useRef(null)
+ const trSetsThroughDropdownPortalRef = useRef(null)
+ const [trSetsThroughDropdownRect, setTrSetsThroughDropdownRect] = useState(null)
+ // through-filter state: where-through (relation-object where filter)
+ const [trWhereThroughBuilderExpr, setTrWhereThroughBuilderExpr] = useState(null)
+ const [trStagedWhereThroughClauses, setTrStagedWhereThroughClauses] = useState([])
+ const [trWhereThroughInternalOp, setTrWhereThroughInternalOp] = useState('and')
+ const [trWhereThroughClauseOpen, setTrWhereThroughClauseOpen] = useState(false)
+ const [trWhereThroughFieldSearch, setTrWhereThroughFieldSearch] = useState('')
+ const [trWhereThroughFieldHighlight, setTrWhereThroughFieldHighlight] = useState(-1)
+ const trWhereThroughClausePanelRef = useRef(null)
+ const [trWhereThroughClausePanelRect, setTrWhereThroughClausePanelRect] = useState(null)
  // Traversal card filter state (card-level field display toggle)
  const [traversalVisibleFields, setTraversalVisibleFields] = useState(null) // null = all, or Set<string>
  const api = useApiClient()
@@ -2265,6 +2670,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  whereBuilderExpr: trWhereBuilderExpr,
  sortOrder: trSortOrder,
  customQueryParams: trCustomQueryParams,
+ filterThroughBuilderExpr: trFilterThroughBuilderExpr,
+ whereThroughBuilderExpr: trWhereThroughBuilderExpr,
  })
  .then((items) => { if (!cancelled) setTraversalData(Array.isArray(items) ? items : []) })
  .catch(() => { if (!cancelled) setTraversalData([]) })
@@ -2272,7 +2679,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  return () => { cancelled = true }
  // data intentionally omitted
  // eslint-disable-next-line react-hooks/exhaustive-deps
- }, [selectedTraversal, traversalPage, expandedRowId, onFetchTraversal, traversalRefreshKey, externalRefreshKey, onFetchRelatedRecord, trFilterBuilderExpr, trWhereBuilderExpr, trSortOrder, trCustomQueryParams])
+ }, [selectedTraversal, traversalPage, expandedRowId, onFetchTraversal, traversalRefreshKey, externalRefreshKey, onFetchRelatedRecord, trFilterBuilderExpr, trWhereBuilderExpr, trSortOrder, trCustomQueryParams, trFilterThroughBuilderExpr, trWhereThroughBuilderExpr])
 
  const shortId = (id) => {
  if (!id) return '—'
@@ -2829,6 +3236,28 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  onTrStagedQueryRawChange={setTrStagedQueryRaw}
  trQueryInputMode={trQueryInputMode}
  onTrQueryInputModeChange={setTrQueryInputMode}
+ trFilterThroughBuilderExpr={trFilterThroughBuilderExpr}
+ onTrFilterThroughBuilderExprChange={(v) => { setTrFilterThroughBuilderExpr(typeof v === 'function' ? v(trFilterThroughBuilderExpr) : v); setTraversalPage(0) }}
+ trStagedSetThroughKeys={trStagedSetThroughKeys}
+ onTrStagedSetThroughKeysChange={setTrStagedSetThroughKeys}
+ trStagedSetThroughMeta={trStagedSetThroughMeta}
+ onTrStagedSetThroughMetaChange={setTrStagedSetThroughMeta}
+ trSetsThroughInternalOp={trSetsThroughInternalOp}
+ onTrSetsThroughInternalOpChange={setTrSetsThroughInternalOp}
+ trSetsThroughDropdownOpen={trSetsThroughDropdownOpen}
+ onTrSetsThroughDropdownOpenChange={setTrSetsThroughDropdownOpen}
+ trWhereThroughBuilderExpr={trWhereThroughBuilderExpr}
+ onTrWhereThroughBuilderExprChange={(v) => { setTrWhereThroughBuilderExpr(typeof v === 'function' ? v(trWhereThroughBuilderExpr) : v); setTraversalPage(0) }}
+ trStagedWhereThroughClauses={trStagedWhereThroughClauses}
+ onTrStagedWhereThroughClausesChange={setTrStagedWhereThroughClauses}
+ trWhereThroughInternalOp={trWhereThroughInternalOp}
+ onTrWhereThroughInternalOpChange={setTrWhereThroughInternalOp}
+ trWhereThroughClauseOpen={trWhereThroughClauseOpen}
+ onTrWhereThroughClauseOpenChange={setTrWhereThroughClauseOpen}
+ trWhereThroughFieldSearch={trWhereThroughFieldSearch}
+ onTrWhereThroughFieldSearchChange={setTrWhereThroughFieldSearch}
+ trWhereThroughFieldHighlight={trWhereThroughFieldHighlight}
+ onTrWhereThroughFieldHighlightChange={setTrWhereThroughFieldHighlight}
  traversalVisibleFields={traversalVisibleFields}
  onTraversalVisibleFieldsChange={setTraversalVisibleFields}
  onFetchRelation={onFetchRelatedRecord}

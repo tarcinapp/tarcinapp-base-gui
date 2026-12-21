@@ -124,6 +124,16 @@ const FALLBACK_SET_PROPS = {
   audience:   { isObject: true },
 }
 
+// Relation records (ListToEntityRelation) extend only RecordsCommonBase.
+// They have _validFromDateTime, _validUntilDateTime, _createdDateTime but
+// NO _visibility, _ownerUsers/Groups, _viewerUsers/Groups, or _parentsCount.
+// Only the temporal set keys are valid for through-route filtering.
+const FALLBACK_SET_THROUGH_PROPS = {
+  actives:    { isObject: false },
+  expireds:   { isObject: false },
+  pendings:   { isObject: false },
+}
+
 export function parseOasSpec(spec) {
   if (!spec?.paths) return { navItems: [], tagMap: {} }
 
@@ -315,6 +325,31 @@ export function parseOasSpec(spec) {
                   )
                 : FALLBACK_SET_PROPS)
             : null
+
+          // Detect setThrough parameter: deepObject query param named 'setThrough'
+          const trSetThroughParam = trGetParams.find(
+            (p) => p?.name === 'setThrough' && p?.in === 'query' && p?.style === 'deepObject'
+          )
+          const trHasSetThrough = !!trSetThroughParam
+          // setThrough schema props — fall back to FALLBACK_SET_THROUGH_PROPS (temporal keys only)
+          // because the relation model (ListToEntityRelation → RecordsCommonBase) has no
+          // _visibility, _ownerUsers/Groups, _viewerUsers/Groups, or _parentsCount fields.
+          const trSetThroughSchemaProps = trSetThroughParam
+            ? (trSetThroughParam.schema?.properties
+                ? Object.fromEntries(
+                    Object.entries(trSetThroughParam.schema.properties).map(([k, v]) => [
+                      k, { isObject: v?.type === 'object' || v?.properties != null },
+                    ])
+                  )
+                : FALLBACK_SET_THROUGH_PROPS)
+            : null
+
+          // Detect filterThrough parameter: deepObject query param named 'filterThrough'
+          const trFilterThroughParam = trGetParams.find(
+            (p) => p?.name === 'filterThrough' && p?.in === 'query' && p?.style === 'deepObject'
+          )
+          const trHasFilterThrough = !!trFilterThroughParam
+
           // Derive available field names from the traversal collection response schema
           const trItemSchema = getCollectionItemSchema(spec, tr.pathTemplate)
           const trSchemaProps = trItemSchema?.properties ?? {}
@@ -332,6 +367,9 @@ export function parseOasSpec(spec) {
             hasFilterOrder: trHasFilterOrder,
             hasSet: trHasSet,
             setSchemaProps: trSetSchemaProps,
+            hasSetThrough: trHasSetThrough,
+            setThroughSchemaProps: trSetThroughSchemaProps,
+            hasFilterThrough: trHasFilterThrough,
             showFieldSelector: trShowFieldSelector,
             availableFields: trAvailableFields,
             itemSchemaProps: trSchemaProps,
