@@ -4,7 +4,8 @@ import ConfirmDialog from './ConfirmDialog'
 import { VisibilityBadge } from './Badges'
 import ItemEditModal from './ItemEditModal'
 import { useApiClient } from '../../services/apiClient'
-import { isResolvableValue, isTappUri, parseTappUri } from '../../utils/oasParser'
+import { isResolvableValue } from '../../utils/oasParser'
+import { TappRefCell, TappRefChips, RelatedIdChip, SAME_KIND_REF_FIELDS, getTappRefUris, computeRowStatus, STATUS_SHADOW_COLOR } from './RecordRefChip'
 import VisualFilterBuilder from './VisualFilterBuilder'
 import VisualWhereFilterBuilder from './VisualWhereFilterBuilder'
 import DateTimePicker from './DateTimePicker'
@@ -477,7 +478,7 @@ function shortIdLocal(id) {
 
 const LONG_STRING_THRESHOLD = 80
 
-function FieldRow({ fieldKey, meta, value, onResolve, onViewRecord }) {
+function FieldRow({ fieldKey, meta, value, record, contextRecord, contextKind, refKind, onResolve, onViewRecord }) {
  const [objectExpanded, setObjectExpanded] = useState(false)
  const [resolveState, setResolveState] = useState(null) // null | { loading: true } | { loading: false, objects: object[] }
  const [hovered, setHovered] = useState(false)
@@ -497,6 +498,8 @@ function FieldRow({ fieldKey, meta, value, onResolve, onViewRecord }) {
 
  const isExpandableObj = detectedType === 'object' && typeof value === 'object' && value !== null
  const isResolvable = !!onResolve && isResolvableValue(value)
+ const tappUris = getTappRefUris(value)
+ const isRelatedIdField = (fieldKey === '_entityId' || fieldKey === '_listId') && typeof value === 'string' && !!value && !!record
  const isResolving = resolveState?.loading === true
  const resolvedObjects = resolveState?.loading === false ? resolveState.objects : null
  const isLongString = detectedType === 'string' && typeof value === 'string' && value.length > LONG_STRING_THRESHOLD
@@ -552,33 +555,10 @@ function FieldRow({ fieldKey, meta, value, onResolve, onViewRecord }) {
  )}
  </span>
  <span className="min-w-0">
- {resolvedObjects && resolvedObjects.length > 0 ? (
- <span className="flex flex-wrap gap-1">
- {resolvedObjects.map((obj, idx) => {
- const objId = obj._id ?? obj.id ?? ''
- const rawVal = value
- const uris = Array.isArray(rawVal) ? rawVal : [rawVal]
- const matchingUri = uris[idx] ?? uris[0] ?? ''
- const parsed = parseTappUri(matchingUri)
- const recordType = parsed?.recordType
- ? parsed.recordType.charAt(0).toUpperCase() + parsed.recordType.slice(1)
- : (obj._kind ? obj._kind.charAt(0).toUpperCase() + obj._kind.slice(1) : 'Ref')
- const chipLabel = `${recordType}:${shortIdLocal(objId)}`
- return (
- <button
- key={idx}
- type="button"
- onClick={() => onViewRecord?.(obj)}
- className="inline-flex items-center px-1.5 py-0.5 border border-violet-300 dark:border-violet-700/60 bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-800/50 hover:text-violet-700 dark:hover:text-violet-100 font-mono text-[10px] transition-colors"
- title={objId}
- >
- {chipLabel}
- </button>
- )
- })}
- </span>
- ) : resolvedObjects && resolvedObjects.length === 0 ? (
- <span className="text-gray-400 dark:text-slate-600 italic text-[11px]">no objects resolved</span>
+ {tappUris ? (
+ <TappRefChips uris={tappUris} resolvedObjects={resolvedObjects} fallbackKind={SAME_KIND_REF_FIELDS.has(fieldKey) ? refKind : null} onViewRecord={onViewRecord} />
+ ) : isRelatedIdField ? (
+ <RelatedIdChip fieldKey={fieldKey} record={record} contextRecord={contextRecord} contextKind={contextKind} onViewRecord={onViewRecord} />
  ) : isExpandableObj ? (
  <button
  type="button"
@@ -664,10 +644,46 @@ function ResizableColumns({ columns }) {
 }
 
 function isLongStringEntry({ value }) {
- return typeof value === 'string' && value.length > LONG_STRING_THRESHOLD
+  return typeof value === 'string' && value.length > LONG_STRING_THRESHOLD && !getTappRefUris(value)
 }
 
-function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactivate, onDelete, onResolveField, onViewRecord }) {
+function LongTextRow({ fieldKey, value }) {
+  const [expanded, setExpanded] = useState(false)
+  const firstLine = value.split('\n')[0]
+
+  return (
+    <div>
+      <p className="text-[11px] font-mono text-gray-500 dark:text-slate-400 mb-0.5">{fieldKey}</p>
+      {expanded ? (
+        <p className="text-xs text-gray-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+          {value}{' '}
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            Show Less
+          </button>
+        </p>
+      ) : (
+        <div className="flex items-baseline gap-1.5 min-w-0">
+          <span className="min-w-0 truncate text-xs text-gray-700 dark:text-slate-200 leading-relaxed">
+            {firstLine}
+          </span>
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className="flex-shrink-0 text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            Show More
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ManagedFieldsPanel({ row, refKind, onEdit, onActivate, activateLabel, onDeactivate, onDelete, onResolveField, onViewRecord }) {
  const accessFields = []
  const otherFields = []
  const nonManagedFields = []
@@ -719,6 +735,8 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  fieldKey={key}
  meta={meta}
  value={value}
+ record={row}
+ refKind={row._kind ?? refKind}
  onResolve={makeResolve ? makeResolve(key) : undefined}
  onViewRecord={onViewRecord}
  />
@@ -743,12 +761,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
  {longStringFields.length > 0 && (
  <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-slate-800/70 -mx-4 px-4 flex flex-col gap-2">
  {longStringFields.map(({ key, value: val }) => (
- <div key={key}>
- <p className="text-[11px] font-mono text-gray-500 dark:text-slate-400 mb-0.5">{key}</p>
- <p className="text-xs text-gray-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
- {val}
- </p>
- </div>
+ <LongTextRow key={key} fieldKey={key} value={val} />
  ))}
  </div>
  )}
@@ -809,7 +822,7 @@ function ManagedFieldsPanel({ row, onEdit, onActivate, activateLabel, onDeactiva
 
 const TRAVERSAL_PAGE_SIZE = 10
 
-function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fieldDisplayOrder, onFetchRelation, recordTypeLabel, onResolveField, onViewRecord, forceExpanded = false }) {
+function RelatedItemCard({ item, itemKind, contextRecord, contextKind, copiedId, onCopyId, onEdit, visibleFields, fieldDisplayOrder, onFetchRelation, recordTypeLabel, onResolveField, onViewRecord, forceExpanded = false, isThroughRelation = false }) {
  const [isExpanded, setIsExpanded] = useState(false)
  const [fullRelation, setFullRelation] = useState(null)
  const [fullRelationLoading, setFullRelationLoading] = useState(false)
@@ -826,7 +839,7 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fiel
  const hasValidityDates = '_validFromDateTime' in item || '_validUntilDateTime' in item
  const status = hasValidityDates ? computeRowStatus(item) : null
  const borderColor = status ? STATUS_SHADOW_COLOR[status] : null
- const relationMeta = item._relationMetadata ?? null
+ const relationMeta = isThroughRelation ? (item._relationMetadata ?? null) : null
  const relationStatus = relationMeta ? computeRowStatus(relationMeta) : null
  const RELATION_CHIP_COLORS = {
  active: 'bg-emerald-100 dark:bg-emerald-900/40 border-emerald-200 dark:border-emerald-700/50 text-emerald-700 dark:text-emerald-300',
@@ -959,10 +972,6 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fiel
  )}
  {/* vertical separator between id and name — only when there is a name */}
  {id && item._name && <span className="flex-shrink-0 text-gray-200 dark:text-slate-700 select-none">|</span>}
- {/* kind badge */}
- {item._kind && (
- <span className="flex-shrink-0 px-2 py-0.5 bg-violet-100 dark:bg-violet-900/40 border border-violet-200 dark:border-violet-700/50 text-violet-600 dark:text-violet-300 text-[11px]">{item._kind}</span>
- )}
  {/* name — left-aligned */}
  <div className="flex items-center min-w-0 flex-1">
  {item._name && (
@@ -1031,10 +1040,16 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fiel
  fieldKey={key}
  meta={meta}
  value={value}
+ record={item}
+ refKind={item._kind ?? itemKind}
+ contextRecord={contextRecord}
+ contextKind={contextKind}
  onResolve={makeResolve ? makeResolve(key) : undefined}
  onViewRecord={onViewRecord}
  />
  )
+ const longRecordFields = [...nonManagedFields, ...otherFields, ...accessFields].filter(isLongStringEntry)
+ const longRelationFields = [...relNonManagedFields, ...relOtherFields, ...relAccessFields].filter(isLongStringEntry)
  return (
  <div className="border-t border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-950/40">
  {/* Relation metadata section */}
@@ -1055,6 +1070,13 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fiel
  content: relAccessFields.map(renderField),
  }] : []),
  ]} />
+ {longRelationFields.length > 0 && (
+ <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-slate-800/70 -mx-4 px-4 flex flex-col gap-2">
+ {longRelationFields.map(({ key, value: val }) => (
+ <LongTextRow key={key} fieldKey={key} value={val} />
+ ))}
+ </div>
+ )}
  {onFetchRelation && relationMeta._id && (
  <button
  onClick={handleToggleFullRelation}
@@ -1097,6 +1119,13 @@ function RelatedItemCard({ item, copiedId, onCopyId, onEdit, visibleFields, fiel
  content: accessFields.map(renderField),
  }] : []),
  ]} />
+ {longRecordFields.length > 0 && (
+ <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-slate-800/70 -mx-4 px-4 flex flex-col gap-2">
+ {longRecordFields.map(({ key, value: val }) => (
+ <LongTextRow key={key} fieldKey={key} value={val} />
+ ))}
+ </div>
+ )}
  </div>
  </div>
  )
@@ -1127,7 +1156,7 @@ const FALLBACK_SET_THROUGH_PROPS = {
 }
 
 function ExpandedRowPanel({
- row, fullRecord, fullRecordLoading,
+ row, itemKind, fullRecord, fullRecordLoading,
  traversals, selectedTraversal, onSelectTraversal,
  traversalData, traversalLoading, traversalPage, traversalHasNextPage,
  onTraversalPrev, onTraversalNext,
@@ -1231,7 +1260,7 @@ function ExpandedRowPanel({
  const dataKeys = [...new Set(traversalData.flatMap((item) => Object.keys(item)))].filter((k) => !k.startsWith('_'))
  const extras = []
  if (traversalData.some((item) => item._visibility)) extras.push('_visibility')
- if (traversalData.some((item) => item._relationMetadata?._kind)) extras.push('_relKind')
+ if (selectedTraversal.isThroughRelation && traversalData.some((item) => item._relationMetadata?._kind)) extras.push('_relKind')
  return [...dataKeys, ...extras]
  // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [traversalData, selectedTraversal?.subResource])
@@ -2202,6 +2231,7 @@ function ExpandedRowPanel({
  {!selectedTraversal ? (
  <ManagedFieldsPanel
  row={displayRecord}
+ refKind={itemKind}
  onEdit={onEdit}
  onActivate={onActivate}
  activateLabel={activateLabel}
@@ -2229,7 +2259,7 @@ function ExpandedRowPanel({
  const groups = []
  const kindIndex = new Map()
  for (const item of traversalData) {
-  const kind = item._relationMetadata?._kind ?? ''
+  const kind = (selectedTraversal?.isThroughRelation ? item._relationMetadata?._kind : null) ?? ''
   if (!kindIndex.has(kind)) { kindIndex.set(kind, groups.length); groups.push({ kind, items: [] }) }
   groups[kindIndex.get(kind)].items.push(item)
  }
@@ -2267,7 +2297,7 @@ function ExpandedRowPanel({
     </div>
    )}
    {!isCollapsed && (
-    <div className="px-3 pb-2 pt-0 flex flex-col gap-2 bg-gray-50 dark:bg-slate-900/60">
+    <div className={`px-3 pb-2 ${hasKinds ? 'pt-0' : 'pt-2'} flex flex-col gap-2 bg-gray-50 dark:bg-slate-900/60`}>
     {group.items.map((item, idx) => {
      const syntheticItemTemplate = selectedTraversal?.synthetic ? item?._resolveItemPathTemplate : null
      const resolveForItem = onResolveFieldWithTemplate && syntheticItemTemplate
@@ -2279,6 +2309,9 @@ function ExpandedRowPanel({
      <RelatedItemCard
       key={item._id ?? idx}
       item={item}
+      itemKind={selectedTraversal?.kind}
+      contextRecord={displayRecord}
+      contextKind={displayRecord?._kind ?? itemKind}
       copiedId={copiedId}
       onCopyId={onCopyId}
       onEdit={onViewTraversalItem}
@@ -2289,6 +2322,7 @@ function ExpandedRowPanel({
       onResolveField={resolveForItem}
       onViewRecord={onViewRecord}
       forceExpanded={selectedTraversal?.synthetic && traversalData.length === 1}
+       isThroughRelation={!!selectedTraversal?.isThroughRelation}
      />
      )
     })}
@@ -2370,22 +2404,6 @@ function ExpandedRowPanel({
  )
 }
 
-function computeRowStatus(row) {
- const from = row._validFromDateTime ? new Date(row._validFromDateTime) : null
- const until = row._validUntilDateTime ? new Date(row._validUntilDateTime) : null
- const now = new Date()
- if (!from && !until) return 'pending'
- if (until && until < now) return 'expired'
- if (from && from > now) return 'pending'
- return 'active'
-}
-
-const STATUS_SHADOW_COLOR = {
- active: '#10b981',
- pending: '#fbbf24',
- expired: '#f43f5e',
-}
-
 function timeAgo(dateStr) {
  if (!dateStr) return '—'
  const diff = Date.now() - new Date(dateStr).getTime()
@@ -2405,76 +2423,6 @@ function timeAgo(dateStr) {
 
 const RELATIVE_DATE_KEYS = new Set(['_updatedDateTime', '_createdDateTime', '_lastUpdatedDateTime'])
 
-const TAPP_RECORD_TYPE_LABELS = {
- entities: 'Entity',
- lists: 'List',
- 'entity-reactions': 'Entity Reaction',
- 'list-reactions': 'List Reaction',
-}
-
-function inferTappRecordTypeLabel(uri) {
- const parsed = parseTappUri(uri)
- if (!parsed?.recordType) return null
- return TAPP_RECORD_TYPE_LABELS[parsed.recordType.toLowerCase()] ?? null
-}
-
-function getTappRefChipMeta(value) {
- if (typeof value === 'string') {
- if (!isTappUri(value)) return null
- const typeLabel = inferTappRecordTypeLabel(value)
- return {
- label: `${typeLabel ?? 'Record'} Ref`,
- count: 1,
- title: value,
- isMixed: false,
- }
- }
-
- if (!Array.isArray(value) || value.length === 0) return null
- if (!value.every((item) => typeof item === 'string' && isTappUri(item))) return null
-
- const typeLabels = value.map((uri) => inferTappRecordTypeLabel(uri) ?? 'Record')
- const uniqueTypeLabels = new Set(typeLabels)
- const isMixed = uniqueTypeLabels.size > 1
- const baseLabel = isMixed ? 'Mix' : [...uniqueTypeLabels][0]
-
- return {
- label: `${baseLabel} Refs`,
- count: value.length,
- title: value.join('\n'),
- isMixed,
- }
-}
-
-function TappRefChip({ meta }) {
- return (
- <span
- className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-medium ${
- meta.isMixed
- ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200'
- : 'border-cyan-300 dark:border-cyan-700/60 bg-cyan-50 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-200'
- }`}
- title={meta.title}
- >
- {meta.count > 1 ? (
- <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 7.5h11.25v13.5H8.25V7.5zm-3.75-4.5h11.25v13.5H4.5V3z" />
- </svg>
- ) : (
- <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 7.5h11.25v13.5H8.25V7.5zm-3.75-4.5h11.25v13.5H4.5V3z" />
- </svg>
- )}
- <span>{meta.label}</span>
- {meta.count > 1 && (
- <span className="inline-flex items-center justify-center min-w-4 h-4 bg-gray-100 dark:bg-slate-900/70 border border-gray-200 dark:border-slate-700 px-1 text-[9px] font-mono text-gray-700 dark:text-slate-200">
- {meta.count}
- </span>
- )}
- </span>
- )
-}
-
 function fmt(dateStr) {
  if (!dateStr) return '—'
  return new Date(dateStr).toLocaleString(undefined, {
@@ -2483,7 +2431,7 @@ function fmt(dateStr) {
  })
 }
 
-export default function DataGrid({ columns, data, loading, error, onRefresh, onRowClick, hasValidityDates, onRowDelete, onRowActivate, onRowDeactivate, sortOrder, onSetSortColumn, traversals, onFetchItem, onFetchTraversal, onTraversalPost, onTraversalOpenCreate, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onTraversalRelateToList, onResolveField, onResolveTraversalField, onResolveFieldWithTemplate, onColumnDeselectField, onColumnHideField, onColumnApplyFilter, selectedRowIds = null, onToggleRowSelect, onToggleAllRowsSelect, externalRefreshKey = 0, relateTraversalIds = null }) {
+export default function DataGrid({ columns, data, loading, error, onRefresh, onRowClick, hasValidityDates, onRowDelete, onRowActivate, onRowDeactivate, sortOrder, onSetSortColumn, traversals, onFetchItem, onFetchTraversal, onTraversalPost, onTraversalOpenCreate, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onTraversalRelateToList, onResolveField, onResolveTraversalField, onResolveFieldWithTemplate, onColumnDeselectField, onColumnHideField, onColumnApplyFilter, selectedRowIds = null, onToggleRowSelect, onToggleAllRowsSelect, externalRefreshKey = 0, relateTraversalIds = null, itemKind = null }) {
  const [copiedId, setCopiedId] = useState(null)
  const resetCopyTimerRef = useRef(null)
  const [tooltip, setTooltip] = useState(null)
@@ -2511,7 +2459,14 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  // Keep previous order entries so temporarily hidden columns retain position.
  const added = incoming.filter((k) => !prev.includes(k))
  if (added.length === 0) return prev
- return [...prev, ...added]
+ // Place each new column right after the column that precedes it in the derived order
+ // (so pinned columns like _listId/_entityId stay next to _id instead of landing last).
+ const next = [...prev]
+ for (const k of added) {
+ const i = incoming.indexOf(k)
+ next.splice(i > 0 ? next.indexOf(incoming[i - 1]) + 1 : 0, 0, k)
+ }
+ return next
  })
  }, [columns])
 
@@ -2778,6 +2733,20 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  if (id.length <= 14) return id
  return `${id.slice(0, 6)}...${id.slice(-4)}`
  }
+
+ // Lookup results for tapp:// reference cells; reset whenever the page data changes.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ const refLookupCache = useMemo(() => new Map(), [data])
+
+ // Opens the record behind a reference chip in the related-record modal.
+ const viewRecord = onFetchRelatedRecord ? (record) => {
+ const id = record?._id ?? record?.id
+ if (!id) return
+ setRelatedRecordModal({ loading: true, record: null, navItem: null, error: null })
+ onFetchRelatedRecord(id)
+ .then((result) => setRelatedRecordModal({ loading: false, record: result?.record ?? null, navItem: result?.navItem ?? null, error: result ? null : 'Record not found' }))
+ .catch((err) => setRelatedRecordModal({ loading: false, record: null, navItem: null, error: err?.message ?? 'Not found' }))
+ } : undefined
 
  const copyId = async (e, value) => {
  e.stopPropagation()
@@ -3179,26 +3148,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  </button>
  </div>
  )
- : (col.key === '_entityId' || col.key === '_listId') && row[col.key] && onFetchRelatedRecord
- ? (
- <button
- className="group/rlink text-sky-400 hover:text-sky-200 font-mono text-xs transition-colors"
- title={`View related record: ${row[col.key]}`}
- onClick={(e) => {
- e.stopPropagation()
- const relId = row[col.key]
- setRelatedRecordModal({ loading: true, record: null, navItem: null, error: null })
- onFetchRelatedRecord(relId)
- .then((result) => setRelatedRecordModal({ loading: false, record: result?.record ?? null, navItem: result?.navItem ?? null, error: result ? null : 'Record not found' }))
- .catch((err) => setRelatedRecordModal({ loading: false, record: null, navItem: null, error: err?.message ?? 'Not found' }))
- }}
- >
- <span className="underline underline-offset-2 group-hover/rlink:no-underline">{shortId(row[col.key])}</span>
- <svg className="w-3 h-3 inline-block ml-1 opacity-0 group-hover/rlink:opacity-100 transition-opacity" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
- </svg>
- </button>
- )
+ : (col.key === '_entityId' || col.key === '_listId') && typeof row[col.key] === 'string' && row[col.key]
+ ? <RelatedIdChip fieldKey={col.key} record={row} onViewRecord={viewRecord} />
  : col.key === '_name'
  ? <span className="font-semibold">{String(row[col.key] ?? '—')}</span>
  : col.key === '_visibility'
@@ -3213,8 +3164,13 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  return <ColorSwatchStack colors={v} />
  if (isColorValue(v))
  return <ColorSwatch color={v} />
- const tappMeta = getTappRefChipMeta(v)
- if (tappMeta) return <TappRefChip meta={tappMeta} />
+ const tappUris = getTappRefUris(v)
+ if (tappUris) return <TappRefCell row={row} fieldKey={col.key} uris={tappUris} cache={refLookupCache} onResolveField={onResolveField} fallbackKind={SAME_KIND_REF_FIELDS.has(col.key) ? (row._kind ?? itemKind) : null} onViewRecord={viewRecord} />
+ if (typeof v === 'string' && v.length > LONG_STRING_THRESHOLD) {
+ const firstLine = v.split('\n')[0]
+ const shortened = firstLine.length > LONG_STRING_THRESHOLD ? `${firstLine.slice(0, LONG_STRING_THRESHOLD)}…` : `${firstLine}…`
+ return <span title={v}>{shortened}</span>
+ }
  return String(v ?? '—')
  })()}
  </div>
@@ -3227,6 +3183,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  <div style={{ position: 'sticky', left: 0, width: 'var(--cw, 100%)' }}>
  <ExpandedRowPanel
  row={row}
+ itemKind={itemKind}
  fullRecord={fullRecord}
  fullRecordLoading={fullRecordLoading}
  traversals={traversals}
@@ -3235,6 +3192,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setSelectedTraversal(t)
  setTraversalPage(0)
  setTraversalVisibleFields(null)
+ setTraversalData([])
+ setFieldDisplayOrder(null)
  }}
  traversalData={traversalData}
  traversalLoading={traversalLoading}
@@ -3358,14 +3317,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  onResolveField={onResolveField}
  onResolveTraversalField={onResolveTraversalField}
  onResolveFieldWithTemplate={onResolveFieldWithTemplate}
- onViewRecord={onResolveField && onFetchRelatedRecord ? (record) => {
- const id = record._id ?? record.id
- if (!id) return
- setRelatedRecordModal({ loading: true, record: null, navItem: null, error: null })
- onFetchRelatedRecord(id)
- .then((result) => setRelatedRecordModal({ loading: false, record: result?.record ?? record, navItem: result?.navItem ?? null, error: null }))
- .catch(() => setRelatedRecordModal({ loading: false, record, navItem: null, error: null }))
- } : undefined}
+ onViewRecord={viewRecord}
  />
  </div>
  </td>

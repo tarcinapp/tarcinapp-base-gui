@@ -3502,6 +3502,7 @@ export default function ResourcePage() {
  sortOrder={sortOrder}
  onSetSortColumn={navItem?.hasFilterOrder ? handleSetSortColumn : undefined}
  traversals={navItem?.children ?? []}
+ itemKind={navItem?.kind ?? null}
  onFetchItem={navItem?.itemPathTemplate ? handleFetchItem : undefined}
  onFetchTraversal={handleFetchTraversal}
  onTraversalPost={handleTraversalPost}

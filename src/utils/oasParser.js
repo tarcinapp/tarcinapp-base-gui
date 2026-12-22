@@ -149,6 +149,15 @@ export function parseOasSpec(spec) {
     tagBaseTypeMap[tagDef.name] = normalizeBaseType(raw)
   }
 
+  // tag name → _kind of the records served by a domain-projected (kind alias) tag.
+  // Set by the gateway as the `x-kind` tag extension; absent on generic routes.
+  const tagKindMap = {}
+  for (const tagDef of spec.tags ?? []) {
+    if (!tagDef?.name) continue
+    const kind = tagDef.extensions?.['x-kind'] ?? tagDef['x-kind'] ?? null
+    if (typeof kind === 'string' && kind) tagKindMap[tagDef.name] = kind
+  }
+
   // tagMap: { [tagName]: { tag, collectionPath, collectionMethods, itemPathTemplate, itemMethods, traversals } }
   const tagMap = {}
 
@@ -280,6 +289,7 @@ export function parseOasSpec(spec) {
         id: slugify(t.tag),
         label: t.tag,
         baseType,
+        kind: tagKindMap[t.tag] ?? null,
         routePath: `/r/${slugify(t.tag)}`,
       collectionPath: t.collectionPath,
       collectionMethods: ['get', 'post', 'patch', 'put', 'delete'].filter((m) => t.collectionMethods.has(m)),
@@ -330,11 +340,18 @@ export function parseOasSpec(spec) {
           const trSetThroughParam = trGetParams.find(
             (p) => p?.name === 'setThrough' && p?.in === 'query' && p?.style === 'deepObject'
           )
-          const trHasSetThrough = !!trSetThroughParam
+          // setThrough is only meaningful when the traversal goes through a relation:
+          // entity → lists, or list → entities. Reaction traversals (entity/list → reactions)
+          // have no through-relation, so the option is suppressed.
+          const trSub = tr.subResource ?? ''
+          const trIsThroughRelation =
+            (baseType === 'entity' && trSub.startsWith('lists')) ||
+            (baseType === 'list' && trSub.startsWith('entities'))
+          const trHasSetThrough = !!trSetThroughParam && trIsThroughRelation
           // setThrough schema props — fall back to FALLBACK_SET_THROUGH_PROPS (temporal keys only)
           // because the relation model (ListToEntityRelation → RecordsCommonBase) has no
           // _visibility, _ownerUsers/Groups, _viewerUsers/Groups, or _parentsCount fields.
-          const trSetThroughSchemaProps = trSetThroughParam
+          const trSetThroughSchemaProps = trHasSetThrough
             ? (trSetThroughParam.schema?.properties
                 ? Object.fromEntries(
                     Object.entries(trSetThroughParam.schema.properties).map(([k, v]) => [
@@ -360,6 +377,10 @@ export function parseOasSpec(spec) {
             label: capitalize(tr.subResource),
             routePath: `/r/${slugify(t.tag)}/${encodeURIComponent(tr.subResource)}`,
             pathTemplate: tr.pathTemplate,
+            // Hierarchy tabs (children/parents/replies…) list records of the same kind as the item they hang off.
+            isHierarchy: /(Children|Parents)$/.test(spec?.paths?.[tr.pathTemplate]?.get?.['x-original-route-id'] ?? ''),
+            kind: null, // resolved below, once every nav item is known
+            isThroughRelation: false, // resolved below, together with kind
             parentTag: slugify(t.tag),
             subResource: tr.subResource,
             methods: ['get', 'post', 'patch', 'delete'].filter((m) => tr.methods.has(m)),
@@ -377,6 +398,25 @@ export function parseOasSpec(spec) {
         }),
       })
     })
+
+  // Resolve the kind of the records listed by each traversal tab, and whether the tab goes
+  // through a list↔entity relation (only there `_relationMetadata` is join-table data; on
+  // reactions it describes the referenced record instead).
+  for (const item of navItems) {
+    for (const tr of item.children) {
+      if (tr.isHierarchy) {
+        tr.kind = item.kind
+        continue
+      }
+      const lastSeg = tr.subResource.split('/').pop()
+      const target = navItems.find((n) => n.collectionPath?.endsWith(`/${tr.subResource}`))
+        ?? navItems.find((n) => n.collectionPath?.endsWith(`/${lastSeg}`))
+      tr.kind = target?.kind ?? null
+      tr.isThroughRelation =
+        (item.baseType === 'entity' && target?.baseType === 'list') ||
+        (item.baseType === 'list' && target?.baseType === 'entity')
+    }
+  }
 
   const BASE_TYPE_ORDER = ['entity', 'list', 'relation', 'entity-reaction', 'list-reaction']
   navItems.sort((a, b) => {
@@ -411,16 +451,20 @@ export function resolvePaginationQueryKeys(spec, pathStr, method = 'get') {
   }
 }
 
-const HIDDEN_FIELDS = new Set(['_validFromDateTime', '_validUntilDateTime'])
+const HIDDEN_FIELDS = new Set(['_validFromDateTime', '_validUntilDateTime', '_fromMetadata', '_toMetadata', '_relationMetadata'])
 
 /** Pinned columns always shown first, in this fixed order. */
 const PINNED_FIRST = ['_id', '_name']
+
+/** Additional pinned columns for relation rows (identified by having both keys), placed after _id/_name. */
+const PINNED_RELATION = ['_listId', '_entityId']
 
 /**
  * Derive DataGrid column definitions from an array of row objects.
  *
  * Order (left → right):
- *   1. _id, _name  (pinned, fixed)
+ *   1. _id, _name  (pinned, fixed); for relations (rows with both _listId and
+ *      _entityId, which have no _name) _listId, _entityId follow _id
  *   2. non-empty & non-managed fields  (alphabetical)
  *   3. non-empty managed fields        (alphabetical, excluding pinned)
  *   4. empty non-managed fields        (alphabetical)
@@ -451,8 +495,10 @@ export function deriveColumns(data) {
     }
   }
 
-  const pinned = PINNED_FIRST.filter((k) => allKeys.has(k))
-  const rest = [...allKeys].filter((k) => !PINNED_FIRST.includes(k))
+  const isRelation = PINNED_RELATION.every((k) => allKeys.has(k))
+  const pinnedKeys = isRelation ? [...PINNED_FIRST, ...PINNED_RELATION] : PINNED_FIRST
+  const pinned = pinnedKeys.filter((k) => allKeys.has(k))
+  const rest = [...allKeys].filter((k) => !pinnedKeys.includes(k))
 
   const nonEmptyNonManaged = rest.filter((k) => !k.startsWith('_') && nonEmpty.has(k)).sort((a, b) => a.localeCompare(b))
   const nonEmptyManaged    = rest.filter((k) =>  k.startsWith('_') && nonEmpty.has(k)).sort((a, b) => a.localeCompare(b))
