@@ -75,9 +75,9 @@ export default function TopBar({ onToggleSidebar }) {
  <div ref={endpointRef} className="relative hidden sm:block">
  <button
  onClick={() => setEndpointOpen((v) => !v)}
- className="flex items-center gap-1.5 h-8 px-2.5 bg-gray-100 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 hover:bg-gray-200 dark:hover:bg-slate-700 transition-colors"
+ className="flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 transition-colors"
  >
- <span className="w-1.5 h-1.5 bg-emerald-500 flex-shrink-0" />
+ <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0" />
  <span className="text-xs text-gray-600 dark:text-slate-300 max-w-[160px] truncate">
  {normalizedChoices.find((s) => s.url === endpoint)?.description ?? endpoint ?? 'No endpoint'}
  </span>
@@ -87,7 +87,7 @@ export default function TopBar({ onToggleSidebar }) {
  </button>
 
  {endpointOpen && (
- <div className="absolute top-full right-0 mt-1 w-72 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl z-50 overflow-hidden">
+ <div className="absolute top-full right-0 mt-1 w-72 rounded-md bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl z-50 overflow-hidden">
  {normalizedChoices.map((s) => (
  <button
  key={s.url}

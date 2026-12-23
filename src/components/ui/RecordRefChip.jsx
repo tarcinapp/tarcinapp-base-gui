@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { isTappUri, parseTappUri } from '../../utils/oasParser'
 
 // ─── Status (activeness) helpers — shared with DataGrid ─────────────────────
@@ -74,33 +75,11 @@ function Separator() {
   return <span className="w-px self-stretch bg-gray-200 dark:bg-slate-700" aria-hidden="true" />
 }
 
-const NAME_TAIL_CHARS = 8
-const NAME_MIN_LENGTH_FOR_TAIL = 14
-
-/** First line of a (possibly multiline) `_name` value; null when there is nothing to show. */
-function firstLineOf(name) {
-  if (typeof name !== 'string') return null
-  const line = name.split(/\r\n|\r|\n/)[0]
+/** First line of a (possibly multiline) value; null when there is nothing to show. */
+function firstLineOf(value) {
+  if (typeof value !== 'string') return null
+  const line = value.split(/\r\n|\r|\n/)[0]
   return line.trim() === '' ? null : line
-}
-
-/**
- * Single-line text that fills the available width and, when it does not fit, is shortened with an ellipsis placed
- * before its last few characters ("A very long na…me end"). Done in CSS only: the head shrinks with
- * `text-overflow: ellipsis` while the tail keeps its width, so it re-flows by itself when the container is resized.
- * Splits on code points so surrogate pairs are never cut.
- */
-function TailEllipsisText({ text }) {
-  const chars = Array.from(text)
-  const tailLen = chars.length >= NAME_MIN_LENGTH_FOR_TAIL ? NAME_TAIL_CHARS : 0
-  const head = chars.slice(0, chars.length - tailLen).join('')
-  const tail = chars.slice(chars.length - tailLen).join('')
-  return (
-    <span className="flex min-w-0 overflow-hidden whitespace-pre" title={text}>
-      <span className="min-w-[2ch] overflow-hidden text-ellipsis">{head}</span>
-      {tail && <span className="flex-shrink-0">{tail}</span>}
-    </span>
-  )
 }
 
 /** Compact single-line text for a record field value shown inside a chip. */
@@ -112,22 +91,117 @@ export function formatFieldValue(value) {
 }
 
 /**
- * [● activeness dot] [E:cbe8d5...f82c] | [kind] | [field: value]… | [name] | [+]
- * `kind` is omitted (with its separator) when unknown. `status` null renders a neutral dot.
- * `fields` is an optional list of [key, value] pairs of the referenced record, shown next to the kind.
- * Clicking [+] toggles `name` (first line of the record's `_name`), which then stretches the chip over the
- * horizontal space available in its container. Without a `name` the button does nothing.
+ * Field names offered by "Chip fields" for the given referenced records: the union of their keys without
+ * `_id` / `_kind` (the chip already shows those), plain names first, then `_`-prefixed ones, each alphabetical.
  */
-export default function RecordRefChip({ prefix, id, kind, status, title, name, fields = null, onOpen, onAdd }) {
-  const [showName, setShowName] = useState(false)
+export function collectChipFields(records) {
+  const keys = new Set()
+  records.forEach((rec) => Object.keys(rec ?? {}).forEach((k) => keys.add(k)))
+  keys.delete('_id')
+  keys.delete('_kind')
+  return [...keys].sort((a, b) => (a.startsWith('_') - b.startsWith('_')) || a.localeCompare(b))
+}
+
+/** Small checkbox table of selectable chip fields. `selected` is a Set of field names. */
+export function ChipFieldsList({ fields, selected, onToggle, loading = false, showHeading = true, idPrefix }) {
+  return (
+    <div className="max-h-56 overflow-y-auto">
+      {loading ? (
+        <p className="px-3 py-3 text-gray-400 dark:text-slate-500">Loading…</p>
+      ) : fields.length === 0 ? (
+        <p className="px-3 py-3 text-gray-400 dark:text-slate-500">No fields available</p>
+      ) : (
+        <table className="w-full">
+          {showHeading && (
+            <thead className="sticky top-0 bg-gray-50 dark:bg-slate-800 text-[10px] uppercase tracking-wider text-gray-500 dark:text-slate-400">
+              <tr>
+                <th className="w-8 px-3 py-1.5" />
+                <th className="px-1 py-1.5 text-left font-semibold">Field</th>
+              </tr>
+            </thead>
+          )}
+          <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
+            {fields.map((field) => (
+              <tr key={field} className="hover:bg-gray-50 dark:hover:bg-slate-800/60">
+                <td className="px-3 py-1">
+                  <input
+                    type="checkbox"
+                    id={`${idPrefix}-${field}`}
+                    checked={selected.has(field)}
+                    onChange={(e) => onToggle(field, e.target.checked)}
+                    className="w-3 h-3 accent-slate-500"
+                  />
+                </td>
+                <td className="px-1 py-1 font-mono">
+                  <label htmlFor={`${idPrefix}-${field}`} className="block cursor-pointer">{field}</label>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+const PICKER_WIDTH = 240
+
+/**
+ * [● activeness dot] [E:cbe8d5...f82c] | [kind] | [field value]… | [+]
+ * `kind` is omitted (with its separator) when unknown. `status` null renders a neutral dot.
+ * Clicking [+] opens a checkbox list of the fields of `record` (the referenced record); ticked fields are shown
+ * next to the kind immediately, for this chip only. `fieldKeys` is the default selection (e.g. what the column
+ * header's "Chip fields" applied to every chip of the column); changing it resets this chip's own choice.
+ */
+export default function RecordRefChip({ prefix, id, kind, status, title, record = null, fieldKeys = null, onOpen }) {
+  const [ownKeys, setOwnKeys] = useState(null)
+  const selectedKeys = ownKeys ?? fieldKeys ?? []
+  useEffect(() => { setOwnKeys(null) }, [fieldKeys])
+  const [pickerPos, setPickerPos] = useState(null)
+  const buttonRef = useRef(null)
+  const pickerRef = useRef(null)
+  const available = useMemo(
+    () => [...new Set([...collectChipFields(record ? [record] : []), ...selectedKeys])],
+    [record, selectedKeys],
+  )
+  const selectedSet = new Set(selectedKeys)
+  const fields = record ? selectedKeys.map((k) => [k, record[k]]) : null
+  const pickerOpen = pickerPos !== null
+
+  useEffect(() => {
+    if (!pickerOpen) return undefined
+    const close = () => setPickerPos(null)
+    const onMouseDown = (e) => {
+      if (pickerRef.current?.contains(e.target) || buttonRef.current?.contains(e.target)) return
+      close()
+    }
+    const onKeyDown = (e) => { if (e.key === 'Escape') close() }
+    // the picker is positioned from the button, so any outside scroll would leave it floating in the wrong place
+    const onScroll = (e) => { if (!pickerRef.current?.contains(e.target)) close() }
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', close)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [pickerOpen])
+
+  const togglePicker = () => {
+    if (pickerOpen) { setPickerPos(null); return }
+    const rect = buttonRef.current.getBoundingClientRect()
+    setPickerPos({ top: rect.bottom + 4, left: Math.max(8, rect.right - PICKER_WIDTH) })
+  }
+
   const idLabel = `${prefix}:${shortRecordId(id)}`
   const idClass = 'py-1 pr-1.5 text-gray-700 dark:text-slate-200'
-  const nameLine = firstLineOf(name)
-  const nameVisible = showName && nameLine !== null
 
   return (
     <span
-      className={`items-stretch whitespace-nowrap border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-900 font-mono text-[10px] leading-none ${nameVisible ? 'flex flex-1 min-w-0' : 'inline-flex flex-shrink-0'}`}
+      className="inline-flex flex-shrink-0 items-stretch whitespace-nowrap border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-900 font-mono text-[10px] leading-none"
       title={title ?? id}
     >
       <span className="flex items-center pl-1.5 pr-1.5">
@@ -159,27 +233,37 @@ export default function RecordRefChip({ prefix, id, kind, status, title, name, f
           <span className="max-w-[24ch] truncate">{formatFieldValue(value)}</span>
         </span>
       ))}
-      {nameVisible && (
-        <>
-          <Separator />
-          <span className="flex flex-1 min-w-0 items-center bg-violet-50 dark:bg-violet-500/15 px-1.5 py-1 text-violet-700 dark:text-violet-200">
-            <TailEllipsisText text={nameLine} />
-          </span>
-        </>
-      )}
       <Separator />
       <button
+        ref={buttonRef}
         type="button"
-        onClick={(e) => { e.stopPropagation(); setShowName((v) => !v); onAdd?.() }}
+        onClick={(e) => { e.stopPropagation(); togglePicker() }}
         className="flex items-center flex-shrink-0 px-1.5 py-1 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
-        title={nameVisible ? 'Hide name' : 'Show name'}
-        aria-label={nameVisible ? 'Hide name' : 'Show name'}
-        aria-expanded={nameVisible}
+        title="Chip fields"
+        aria-label="Chip fields"
+        aria-expanded={pickerOpen}
       >
         <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d={nameVisible ? 'M5 12h14' : 'M12 5v14m-7-7h14'} />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14m-7-7h14" />
         </svg>
       </button>
+      {pickerOpen && createPortal(
+        <div
+          ref={pickerRef}
+          className="fixed z-[200] border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl font-sans text-xs leading-normal text-gray-700 dark:text-slate-300"
+          style={{ top: pickerPos.top, left: pickerPos.left, width: PICKER_WIDTH }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <ChipFieldsList
+            fields={available}
+            selected={selectedSet}
+            onToggle={(field, checked) => setOwnKeys(checked ? [...selectedKeys, field] : selectedKeys.filter((k) => k !== field))}
+            showHeading={false}
+            idPrefix={`chip-field-${id}`}
+          />
+        </div>,
+        document.body,
+      )}
     </span>
   )
 }
@@ -215,8 +299,8 @@ export function TappRefChips({ uris, resolvedObjects = null, fallbackKind = null
         kind={obj?._kind ?? fallbackKind}
         status={getRecordStatus(obj)}
         title={obj?._name ? `${obj._name}\n${uri}` : uri}
-        name={obj?._name}
-        fields={obj && fieldKeys?.length ? fieldKeys.map((k) => [k, obj[k]]) : null}
+        record={obj}
+        fieldKeys={fieldKeys}
         onOpen={onViewRecord && parsed ? () => onViewRecord(obj ?? { _id: id }) : undefined}
       />
     )
@@ -287,8 +371,8 @@ export function RelatedIdChip({ fieldKey, record, contextRecord = null, contextK
       kind={meta?._kind ?? (isContext ? contextKind : null)}
       status={getRecordStatus(meta)}
       title={meta?._name ? `${meta._name}\n${id}` : id}
-      name={meta?._name}
-      fields={meta && fieldKeys?.length ? fieldKeys.map((k) => [k, meta[k]]) : null}
+      record={meta}
+      fieldKeys={fieldKeys}
       onOpen={onViewRecord ? () => onViewRecord({ _id: id }) : undefined}
     />
   )

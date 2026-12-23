@@ -5,7 +5,7 @@ import { VisibilityBadge } from './Badges'
 import ItemEditModal from './ItemEditModal'
 import { useApiClient } from '../../services/apiClient'
 import { isResolvableValue, parseTappUri } from '../../utils/oasParser'
-import { TappRefCell, TappRefChips, RelatedIdChip, SAME_KIND_REF_FIELDS, getTappRefUris, getRelatedIdMetadata, loadRefObjects, computeRowStatus, STATUS_SHADOW_COLOR } from './RecordRefChip'
+import { TappRefCell, TappRefChips, RelatedIdChip, ChipFieldsList, SAME_KIND_REF_FIELDS, getTappRefUris, getRelatedIdMetadata, loadRefObjects, collectChipFields, computeRowStatus, STATUS_SHADOW_COLOR } from './RecordRefChip'
 import VisualFilterBuilder from './VisualFilterBuilder'
 import VisualWhereFilterBuilder from './VisualWhereFilterBuilder'
 import DateTimePicker from './DateTimePicker'
@@ -683,7 +683,7 @@ function LongTextRow({ fieldKey, value }) {
   )
 }
 
-function ManagedFieldsPanel({ row, refKind, onEdit, onActivate, activateLabel, onDeactivate, onDelete, onResolveField, onViewRecord }) {
+function ManagedFieldsPanel({ isPopup = false, row, refKind, onEdit, onActivate, activateLabel, onDeactivate, onDelete, onResolveField, onViewRecord }) {
  const accessFields = []
  const otherFields = []
  const nonManagedFields = []
@@ -743,7 +743,8 @@ function ManagedFieldsPanel({ row, refKind, onEdit, onActivate, activateLabel, o
  )
 
  return (
- <div className="bg-gray-50 dark:bg-slate-900/60 border-t border-gray-100 dark:border-slate-700/40 px-4 py-2.5">
+ <div className={`bg-gray-50 dark:bg-slate-900/60 border-t border-gray-100 dark:border-slate-700/40${isPopup ? ' flex-1 min-h-0 flex flex-col' : ''}`}>
+ <div className={`px-4 pt-2.5 pb-3${isPopup ? ' flex-1 min-h-0 overflow-y-auto' : ''}`}>
  <ResizableColumns columns={[
  ...(nonManagedFields.length > 0 ? [{
  id: 'fields', header: 'Fields', defaultWidth: 280,
@@ -765,7 +766,9 @@ function ManagedFieldsPanel({ row, refKind, onEdit, onActivate, activateLabel, o
  ))}
  </div>
  )}
- <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-gray-100 dark:border-slate-800/70 -mx-4 px-4">
+ </div>
+ {(onActivate || onDeactivate || onEdit || onDelete) && (
+ <div className="flex items-center gap-2 pt-2.5 pb-2.5 border-t border-gray-100 dark:border-slate-800/70 bg-white dark:bg-slate-950 px-4 flex-shrink-0">
  {(onActivate || onDeactivate) && (
  <div className="inline-flex border border-gray-200 dark:border-slate-700 overflow-hidden">
  {onActivate && (
@@ -816,14 +819,31 @@ function ManagedFieldsPanel({ row, refKind, onEdit, onActivate, activateLabel, o
  </button>
  )}
  </div>
+ )}
  </div>
  )
 }
 
 const TRAVERSAL_PAGE_SIZE = 10
 
-function RelatedItemCard({ item, itemKind, contextRecord, contextKind, copiedId, onCopyId, onEdit, visibleFields, fieldDisplayOrder, onFetchRelation, recordTypeLabel, onResolveField, onViewRecord, forceExpanded = false, isThroughRelation = false }) {
+// Virtual (made-up) field keys that don't exist on the record — shown with a readable, italic name.
+const VIRTUAL_FIELD_LABELS = { _relKind: 'Relation Kind' }
+
+function FieldChipLabel({ name }) {
+  const label = VIRTUAL_FIELD_LABELS[name]
+  if (!label) return name
+  return (
+    <span className="italic" title="Virtual field: derived from the relation's kind, not stored on the record">
+      {label}
+    </span>
+  )
+}
+
+
+
+function RelatedItemCard({ item, itemKind, contextRecord, contextKind, copiedId, onCopyId, onEdit, visibleFields, fieldDisplayOrder, onFetchRelation, recordTypeLabel, onResolveField, onViewRecord, forceExpanded = false, isThroughRelation = false, renderPopup }) {
  const [isExpanded, setIsExpanded] = useState(false)
+ const [isPopup, setIsPopup] = useState(false)
  const [fullRelation, setFullRelation] = useState(null)
  const [fullRelationLoading, setFullRelationLoading] = useState(false)
  const [fullRelationExpanded, setFullRelationExpanded] = useState(false)
@@ -938,93 +958,8 @@ function RelatedItemCard({ item, itemKind, contextRecord, contextKind, copiedId,
  }
  }
 
- return (
- <div className="bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 hover:border-gray-300 dark:hover:border-slate-600 transition-colors">
- <div
- className="group flex items-center gap-2.5 pl-4 pr-3 py-2.5 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors min-w-0 cursor-pointer"
- onClick={() => !forceExpanded && setIsExpanded((v) => !v)}
- >
- {/* status dot */}
- {status && (
- <span
- className="flex-shrink-0 w-1.5 h-1.5 rounded-full"
- style={{ backgroundColor: STATUS_SHADOW_COLOR[status] }}
- aria-label={status}
- />
- )}
- {/* short ID + copy */}
- {id && (
- <div className="flex items-center gap-1 flex-shrink-0">
- <span className="font-mono text-xs text-gray-400 dark:text-slate-500" title={id}>{shortId}</span>
- <button
- onClick={(e) => { e.stopPropagation(); onCopyId(id) }}
- className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300"
- title="Copy ID"
- aria-label="Copy ID"
- >
- {copiedId === id ? (
- <svg className="w-3 h-3 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
- ) : (
- <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
- )}
- </button>
- </div>
- )}
- {/* vertical separator between id and name — only when there is a name */}
- {id && item._name && <span className="flex-shrink-0 text-gray-200 dark:text-slate-700 select-none">|</span>}
- {/* name — left-aligned */}
- <div className="flex items-center min-w-0 flex-1">
- {item._name && (
- <span className="text-gray-900 dark:text-slate-200 text-xs font-medium truncate min-w-0" title={item._name}>{item._name}</span>
- )}
- </div>
- {/* inline field cells — rendered in fieldDisplayOrder to stay in sync with Field Display chips */}
- {(() => {
- // Build a unified pool: unmanaged fields + managed inline fields (_visibility, _relKind)
- const pool = new Map(unmanagedFields) // key → value
- if (item._visibility && (visibleFields === null || visibleFields.has('_visibility')))
-  pool.set('_visibility', item._visibility)
- if (relationMeta?._kind && (visibleFields === null || visibleFields.has('_relKind')))
-  pool.set('_relKind', relationMeta._kind)
-
- // Sort pool entries by fieldDisplayOrder; fall back to insertion order
- const sorted = [...pool.entries()].sort(([a], [b]) => {
-  if (!fieldDisplayOrder) return 0
-  const ia = fieldDisplayOrder.indexOf(a)
-  const ib = fieldDisplayOrder.indexOf(b)
-  if (ia === -1 && ib === -1) return 0
-  if (ia === -1) return 1
-  if (ib === -1) return -1
-  return ia - ib
- })
-
- return sorted.map(([k, v]) => (
-  <span key={k} className="flex-shrink-0 w-24 hidden sm:inline-flex items-center justify-start overflow-hidden border-l border-gray-200 dark:border-slate-700 pl-2">
-  {Array.isArray(v) && v.length > 0 && v.every(isColorValue)
-  ? <ColorSwatchStack colors={v} />
-  : isColorValue(v)
-  ? <ColorSwatch color={v} />
-  : <span className="text-gray-800 dark:text-slate-300 font-mono text-xs truncate" title={typeof v === 'object' ? JSON.stringify(v) : String(v)}>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
-  }
-  </span>
- ))
- })()}
- {/* edit button */}
- {onEdit && (
- <button
- onClick={(e) => { e.stopPropagation(); onEdit(item) }}
- className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-1 text-gray-400 dark:text-slate-500 hover:text-sky-500 dark:hover:text-sky-300 hover:bg-gray-100 dark:hover:bg-slate-700"
- title="View / Edit record"
- aria-label="View / Edit record"
- >
- <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />
- </svg>
- </button>
- )}
- </div>
- {/* Expanded fields view */}
- {isCardExpanded && (() => {
+ // Expanded fields view (inline when the card is expanded)
+ const expandedContent = isCardExpanded ? (() => {
  // Build per-fieldKey resolve closure bound to this item.
  // onResolveField(fieldKey, [item]) returns Map<itemId, object[]>; unwrap for this item.
  const itemId = item._id ?? item.id
@@ -1129,7 +1064,108 @@ function RelatedItemCard({ item, itemKind, contextRecord, contextKind, copiedId,
  </div>
  </div>
  )
+ })() : null
+
+ return (
+ <div className="bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 hover:border-gray-300 dark:hover:border-slate-600 transition-colors">
+ <div
+ className="group flex items-center gap-2.5 pl-4 pr-3 py-2.5 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors min-w-0 cursor-pointer"
+ onClick={() => !forceExpanded && setIsExpanded((v) => !v)}
+ >
+ {/* status dot */}
+ {status && (
+ <span
+ className="flex-shrink-0 w-1.5 h-1.5 rounded-full"
+ style={{ backgroundColor: STATUS_SHADOW_COLOR[status] }}
+ aria-label={status}
+ />
+ )}
+ {/* short ID + copy */}
+ {id && (
+ <div className="flex items-center gap-1 flex-shrink-0">
+ <span className="font-mono text-xs text-gray-400 dark:text-slate-500" title={id}>{shortId}</span>
+ <button
+ onClick={(e) => { e.stopPropagation(); onCopyId(id) }}
+ className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300"
+ title="Copy ID"
+ aria-label="Copy ID"
+ >
+ {copiedId === id ? (
+ <svg className="w-3 h-3 text-emerald-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+ ) : (
+ <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+ )}
+ </button>
+ </div>
+ )}
+ {/* vertical separator between id and name — only when there is a name */}
+ {id && item._name && <span className="flex-shrink-0 text-gray-200 dark:text-slate-700 select-none">|</span>}
+ {/* name — left-aligned */}
+ <div className="flex items-center min-w-0 flex-1">
+ {item._name && (
+ <span className="text-gray-900 dark:text-slate-200 text-xs font-medium truncate min-w-0" title={item._name}>{item._name}</span>
+ )}
+ </div>
+ {/* inline field cells — rendered in fieldDisplayOrder to stay in sync with Field Display chips */}
+ {(() => {
+ // Build a unified pool: unmanaged fields + managed inline fields (_visibility, _relKind)
+ const pool = new Map(unmanagedFields) // key → value
+ if (item._visibility && (visibleFields === null || visibleFields.has('_visibility')))
+  pool.set('_visibility', item._visibility)
+ if (relationMeta?._kind && (visibleFields === null || visibleFields.has('_relKind')))
+  pool.set('_relKind', relationMeta._kind)
+
+ // Sort pool entries by fieldDisplayOrder; fall back to insertion order
+ const sorted = [...pool.entries()].sort(([a], [b]) => {
+  if (!fieldDisplayOrder) return 0
+  const ia = fieldDisplayOrder.indexOf(a)
+  const ib = fieldDisplayOrder.indexOf(b)
+  if (ia === -1 && ib === -1) return 0
+  if (ia === -1) return 1
+  if (ib === -1) return -1
+  return ia - ib
+ })
+
+ return sorted.map(([k, v]) => (
+  <span key={k} className="flex-shrink-0 w-24 hidden sm:inline-flex items-center justify-start overflow-hidden border-l border-gray-200 dark:border-slate-700 pl-2">
+  {Array.isArray(v) && v.length > 0 && v.every(isColorValue)
+  ? <ColorSwatchStack colors={v} />
+  : isColorValue(v)
+  ? <ColorSwatch color={v} />
+  : <span className="text-gray-800 dark:text-slate-300 font-mono text-xs truncate" title={typeof v === 'object' ? JSON.stringify(v) : String(v)}>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
+  }
+  </span>
+ ))
  })()}
+ {/* edit button */}
+ {onEdit && (
+ <button
+ onClick={(e) => { e.stopPropagation(); onEdit(item) }}
+ className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-1 text-gray-400 dark:text-slate-500 hover:text-sky-500 dark:hover:text-sky-300 hover:bg-gray-100 dark:hover:bg-slate-700"
+ title="View / Edit record"
+ aria-label="View / Edit record"
+ >
+ <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+ <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />
+ </svg>
+ </button>
+ )}
+ {/* expand to pop-up button */}
+ {renderPopup && (
+ <button
+ onClick={(e) => { e.stopPropagation(); setIsPopup(true) }}
+ className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity p-1 text-gray-400 dark:text-slate-500 hover:text-sky-500 dark:hover:text-sky-300 hover:bg-gray-100 dark:hover:bg-slate-700"
+ title="Expand to pop-up"
+ aria-label="Expand to pop-up"
+ >
+ <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+ <path strokeLinecap="round" strokeLinejoin="round" d="M7 8V5a2 2 0 012-2h10a2 2 0 012 2v9a2 2 0 01-2 2h-1M5 8h11a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2zM3 12.5h15" />
+ </svg>
+ </button>
+ )}
+ </div>
+ {isCardExpanded && expandedContent}
+ {isPopup && renderPopup && renderPopup(item, () => setIsPopup(false))}
  </div>
  )
 }
@@ -1210,6 +1246,7 @@ function ExpandedRowPanel({
  onResolveField, onViewRecord,
  onResolveTraversalField,
  onResolveFieldWithTemplate,
+ isPopup, onTogglePopup, popupDepth = 0, renderItemPopup,
 }) {
  const displayRecord = fullRecord ?? row
 
@@ -1460,12 +1497,32 @@ function ExpandedRowPanel({
  // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [selectedTraversal?.subResource])
 
+ const popupKind = displayRecord?._kind ?? itemKind
+ const popupName = typeof displayRecord?._name === 'string' && displayRecord._name.trim() !== '' ? displayRecord._name : null
+
  return (
- <div className="bg-white dark:bg-slate-950/60 border-t border-gray-100 dark:border-slate-700/40">
+ <>
+ {isPopup && <div className="fixed inset-0 bg-black/40" style={{ zIndex: 40 + 2 * popupDepth }} onClick={onTogglePopup} aria-hidden="true" />}
+ <div
+ className={isPopup
+ ? 'fixed bottom-0 flex flex-col bg-white dark:bg-slate-950 border border-b-0 border-gray-200 dark:border-slate-700 shadow-2xl'
+ : 'bg-white dark:bg-slate-950/60 border-t border-gray-100 dark:border-slate-700/40'}
+ // Each nested pop-up sits further in from the edges than the one behind it, so the one behind keeps its title visible
+ // (the left/right inset stops growing from the third pop-up on).
+ style={isPopup ? { top: 32 + 64 * popupDepth, left: 32 + 32 * Math.min(popupDepth, 2), right: 32 + 32 * Math.min(popupDepth, 2), zIndex: 41 + 2 * popupDepth } : undefined}
+ role={isPopup ? 'dialog' : undefined}
+ aria-modal={isPopup ? true : undefined}
+ >
+ {isPopup && (popupKind || popupName) && (
+ <div className="flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
+ {popupKind && <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">{popupKind}</div>}
+ {popupName && <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate" title={popupName}>{popupName}</div>}
+ </div>
+ )}
  {/* Tab bar */}
- <div className="flex items-stretch border-b border-gray-200 dark:border-slate-800">
+ <div className="flex items-stretch border-b border-gray-200 dark:border-slate-800 flex-shrink-0">
  {/* Tabs */}
- <div className="flex items-stretch overflow-x-auto">
+ <div className="flex items-stretch overflow-x-auto min-w-0">
  <button
  onClick={() => onSelectTraversal(null)}
  className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
@@ -1490,11 +1547,24 @@ function ExpandedRowPanel({
  </button>
  ))}
  </div>
+ <button
+ type="button"
+ onClick={onTogglePopup}
+ className="ml-auto flex-shrink-0 flex items-center justify-center w-9 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+ title={isPopup ? 'Close pop-up' : 'Expand to pop-up'}
+ aria-label={isPopup ? 'Close pop-up' : 'Expand to pop-up'}
+ >
+ <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+ {isPopup
+ ? <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+ : <path strokeLinecap="round" strokeLinejoin="round" d="M7 8V5a2 2 0 012-2h10a2 2 0 012 2v9a2 2 0 01-2 2h-1M5 8h11a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2zM3 12.5h15" />}
+ </svg>
+ </button>
  </div>
 
  {/* Search & view options toolbar — always visible for real (non-synthetic) traversals */}
  {showToolbar && tabs.length > 0 && (
- <div className="relative z-10 border-b border-gray-200 dark:border-slate-800 shadow-sm">
+ <div className="relative z-10 border-b border-gray-200 dark:border-slate-800 shadow-sm flex-shrink-0">
   <div className="relative flex flex-wrap items-center gap-1.5 px-3 py-1.5 pr-10 bg-white dark:bg-slate-800 min-w-0">
   {/* Tab label dropdown */}
   <span className="relative inline-flex items-center shrink-0" ref={trTabDropdownRef}>
@@ -2156,7 +2226,7 @@ function ExpandedRowPanel({
     className="inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 border text-xs font-mono bg-gray-100 dark:bg-slate-800 border-gray-200 dark:border-slate-600 text-gray-700 dark:text-slate-300 cursor-grab active:cursor-grabbing select-none"
     >
     <svg className="w-2.5 h-2.5 opacity-30 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4 8h16M4 16h16" /></svg>
-    {f}
+    <FieldChipLabel name={f} />
     <button
      type="button"
      onClick={toggle}
@@ -2182,7 +2252,7 @@ function ExpandedRowPanel({
      className="line-through hover:text-gray-700 dark:hover:text-slate-300 hover:no-underline transition-colors"
      aria-label={`Show ${f}`}
     >
-     {f}
+     <FieldChipLabel name={f} />
     </button>
     <svg className="w-2.5 h-2.5 opacity-60" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
     </span>
@@ -2232,6 +2302,7 @@ function ExpandedRowPanel({
  {/* Content: full record fields or traversal cards */}
  {!selectedTraversal ? (
  <ManagedFieldsPanel
+ isPopup={isPopup}
  row={displayRecord}
  refKind={itemKind}
  onEdit={onEdit}
@@ -2243,8 +2314,9 @@ function ExpandedRowPanel({
  onViewRecord={onViewRecord}
  />
  ) : (
- <div>
- {traversalLoading ? (
+<div className={isPopup ? 'flex-1 min-h-0 flex flex-col' : undefined}>
+<div className={isPopup ? 'flex-1 min-h-0 overflow-y-auto bg-gray-50 dark:bg-slate-900/60' : undefined}>
+{traversalLoading ? (
  <div className="flex items-center justify-center py-8 gap-2">
  <svg className="animate-spin w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24">
  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -2326,6 +2398,7 @@ function ExpandedRowPanel({
        onViewRecord={onViewRecord}
        forceExpanded={selectedTraversal?.synthetic && traversalData.length === 1}
         isThroughRelation={!!selectedTraversal?.isThroughRelation}
+        renderPopup={renderItemPopup ? (it, onClose) => renderItemPopup(it, selectedTraversal, onClose) : undefined}
       />
       )
      }
@@ -2380,8 +2453,9 @@ function ExpandedRowPanel({
  </div>
  )
  })()}
+ </div>
  {!selectedTraversal?.synthetic && (
- <div className="flex items-center gap-2 px-4 pt-2 pb-2.5 border-t border-gray-100 dark:border-slate-800/70 bg-gray-50 dark:bg-slate-900/60">
+ <div className="flex items-center gap-2 px-4 pt-2 pb-2.5 border-t border-gray-100 dark:border-slate-800/70 bg-white dark:bg-slate-950 flex-shrink-0">
  {/* Action buttons — left */}
  <div className="flex items-center gap-1.5">
  {onAddItem && (
@@ -2447,6 +2521,7 @@ function ExpandedRowPanel({
  </div>
  )}
  </div>
+ </>
  )
 }
 
@@ -2477,14 +2552,58 @@ function fmt(dateStr) {
  })
 }
 
-export default function DataGrid({ columns, data, loading, error, onRefresh, onRowClick, hasValidityDates, onRowDelete, onRowActivate, onRowDeactivate, sortOrder, onSetSortColumn, traversals, onFetchItem, onFetchTraversal, onTraversalPost, onTraversalOpenCreate, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onTraversalRelateToList, onResolveField, onResolveTraversalField, onResolveFieldWithTemplate, onColumnDeselectField, onColumnHideField, onColumnApplyFilter, selectedRowIds = null, onToggleRowSelect, onToggleAllRowsSelect, externalRefreshKey = 0, relateTraversalIds = null, itemKind = null }) {
+// Pop-up for a related item opened from a traversal card: the item gets its own tabs (record + its related
+// resources), loaded on demand, exactly as if it were expanded from its own resource table.
+function RelatedItemPopup({ item, traversal, depth, onClose, gridProps }) {
+  const { onFetchRelatedRecord } = gridProps
+  const [loaded, setLoaded] = useState(null) // { record, navItem } once fetched
+  const id = item._id ?? item.id
+  const subResource = traversal?.subResource
+
+  useEffect(() => {
+    if (!id) return undefined
+    let cancelled = false
+    onFetchRelatedRecord(id, subResource)
+      .then((result) => { if (!cancelled && result?.record) setLoaded(result) })
+      .catch(() => { /* keep the data already on the card */ })
+    return () => { cancelled = true }
+  }, [id, subResource, onFetchRelatedRecord])
+
+  const record = useMemo(() => {
+    if (loaded?.record) return loaded.record
+    const { _relationMetadata, _resolveItemPathTemplate, ...base } = item // eslint-disable-line no-unused-vars
+    return base
+  }, [loaded, item])
+  const data = useMemo(() => [record], [record])
+  const navItem = loaded?.navItem ?? null
+  const itemTemplate = navItem?.itemPathTemplate ?? item._resolveItemPathTemplate ?? null
+  const { onResolveFieldWithTemplate } = gridProps
+
+  return createPortal(
+    <DataGrid
+      {...gridProps}
+      popupOnly
+      popupDepth={depth}
+      onPopupClose={onClose}
+      columns={[]}
+      data={data}
+      traversals={navItem?.children ?? []}
+      itemKind={navItem?.kind ?? traversal?.kind ?? null}
+      onResolveField={itemTemplate && onResolveFieldWithTemplate ? (fieldKey, rows) => onResolveFieldWithTemplate(fieldKey, rows, itemTemplate) : undefined}
+    />,
+    document.body
+  )
+}
+
+export default function DataGrid({ columns, data, loading, error, onRefresh, onRowClick, hasValidityDates, onRowDelete, onRowActivate, onRowDeactivate, sortOrder, onSetSortColumn, traversals, onFetchItem, onFetchTraversal, onTraversalPost, onTraversalOpenCreate, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onTraversalRelateToList, onResolveField, onResolveTraversalField, onResolveFieldWithTemplate, onColumnDeselectField, onColumnHideField, onColumnApplyFilter, selectedRowIds = null, onToggleRowSelect, onToggleAllRowsSelect, externalRefreshKey = 0, relateTraversalIds = null, itemKind = null, popupOnly = false, onPopupClose, popupDepth = 0 }) {
  const [copiedId, setCopiedId] = useState(null)
  const resetCopyTimerRef = useRef(null)
  const [tooltip, setTooltip] = useState(null)
  const [hoveredRow, setHoveredRow] = useState(null)
  const [colTooltip, setColTooltip] = useState(null)
  const [openColumnMenuKey, setOpenColumnMenuKey] = useState(null)
- const [expandedRowId, setExpandedRowId] = useState(null)
+ const [expandedRowId, setExpandedRowId] = useState(popupOnly ? (data?.[0]?._id ?? 0) : null)
+ const [panelPopupOpen, setPanelPopupOpen] = useState(popupOnly)
  const columnMenuRef = useRef(null)
 
  // "Show Fields" (reference columns): extra fields of the referenced records shown next to each chip's kind
@@ -2706,6 +2825,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setTraversalData([])
  setTraversalPage(0)
  setFieldDisplayOrder(null)
+ setPanelPopupOpen(popupOnly)
  }, [expandedRowId])
 
  // Fetch the full record (no fieldset) when a row is expanded
@@ -2858,11 +2978,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  return uris ? [loadRefObjects(refLookupCache, onResolveField, row, colKey, uris)] : []
  })
  Promise.all(lookups).then((lists) => {
- const keys = new Set()
- lists.flat().forEach((obj) => Object.keys(obj ?? {}).forEach((k) => keys.add(k)))
- keys.delete('_id')
- keys.delete('_kind')
- const fields = [...keys].sort((a, b) => (a.startsWith('_') - b.startsWith('_')) || a.localeCompare(b))
+ const fields = collectChipFields(lists.flat())
  setShowFieldsDialog((prev) => (prev?.colKey === colKey ? { ...prev, loading: false, fields } : prev))
  })
  }
@@ -2877,6 +2993,154 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  document.addEventListener('mousedown', handler)
  return () => document.removeEventListener('mousedown', handler)
  }, [openColumnMenuKey])
+
+ // Expanded-row panel (tabs + record / traversal content); shared by the table rows and the pop-up-only mode.
+ const renderExpandedPanel = (row) => (
+ <ExpandedRowPanel
+ isPopup={panelPopupOpen}
+ onTogglePopup={() => (popupOnly ? onPopupClose?.() : setPanelPopupOpen((v) => !v))}
+ popupDepth={popupDepth}
+ renderItemPopup={onFetchRelatedRecord ? (item, traversal, onClose) => (
+ <RelatedItemPopup item={item} traversal={traversal} depth={panelPopupOpen ? popupDepth + 1 : popupDepth} onClose={onClose} gridProps={{ onFetchTraversal, onTraversalPost, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onResolveTraversalField, onResolveFieldWithTemplate }} />
+ ) : undefined}
+ row={row}
+ itemKind={itemKind}
+ fullRecord={fullRecord}
+ fullRecordLoading={fullRecordLoading}
+ traversals={traversals}
+ selectedTraversal={selectedTraversal}
+ onSelectTraversal={(t) => {
+ setSelectedTraversal(t)
+ setTraversalPage(0)
+ setTraversalVisibleFields(null)
+ setTraversalData([])
+ setFieldDisplayOrder(null)
+ }}
+ traversalData={traversalData}
+ traversalLoading={traversalLoading}
+ traversalPage={traversalPage}
+ traversalHasNextPage={traversalData.length === TRAVERSAL_PAGE_SIZE}
+ onTraversalPrev={() => setTraversalPage((p) => Math.max(0, p - 1))}
+ onTraversalNext={() => setTraversalPage((p) => p + 1)}
+ onAddItem={
+ (onTraversalRelateToList && relateTraversalIds?.has(selectedTraversal?.pathTemplate))
+ ? () => onTraversalRelateToList(expandedRow, selectedTraversal)
+ : selectedTraversal?.methods?.includes('post') && (onTraversalOpenCreate || onTraversalPost)
+ ? () => {
+ if (onTraversalOpenCreate) {
+ onTraversalOpenCreate(expandedRow, selectedTraversal)
+ } else {
+ setTraversalActionModal({ type: 'post', body: '{\n \n}' })
+ }
+ }
+ : undefined
+ }
+ onUpdateAll={selectedTraversal?.methods?.includes('patch') && onTraversalPatchAll ? () => setTraversalActionModal({ type: 'patch', body: '{\n \n}' }) : undefined}
+ onDeleteAll={selectedTraversal?.methods?.includes('delete') && onTraversalDeleteAll ? () => setTraversalDeleteAllPending(true) : undefined}
+ copiedId={copiedId}
+ onCopyId={(id) => {
+ navigator.clipboard.writeText(id).catch(() => {})
+ setCopiedId(id)
+ if (resetCopyTimerRef.current) clearTimeout(resetCopyTimerRef.current)
+ resetCopyTimerRef.current = setTimeout(() => setCopiedId(null), 1800)
+ }}
+ onEdit={onRowClick ? () => onRowClick(row) : undefined}
+ onActivate={onRowActivate ? () => setPendingActivateRow(row) : undefined}
+ activateLabel={onRowActivate && row._validFromDateTime && row._validUntilDateTime ? 'Reactivate' : 'Activate'}
+ onDeactivate={onRowDeactivate && computeRowStatus(row) === 'active' ? () => setPendingDeactivateRow(row) : undefined}
+ onDelete={onRowDelete ? () => setPendingDeleteRow(row) : undefined}
+ onViewTraversalItem={onFetchRelatedRecord ? (item) => {
+ const id = item._id ?? item.id
+ if (id) {
+ setRelatedRecordModal({ loading: true, record: null, navItem: null, error: null })
+ onFetchRelatedRecord(id, selectedTraversal?.subResource)
+ .then((result) => setRelatedRecordModal({ loading: false, record: result?.record ?? item, navItem: result?.navItem ?? null, error: null }))
+ .catch(() => setRelatedRecordModal({ loading: false, record: item, navItem: null, error: null }))
+ } else {
+ setRelatedRecordModal({ loading: false, record: item, navItem: null, error: null })
+ }
+ } : undefined}
+ trActiveFilterTab={trActiveFilterTab}
+ onTrActiveFilterTabChange={setTrActiveFilterTab}
+ trTabDropdownOpen={trTabDropdownOpen}
+ onTrTabDropdownOpenChange={setTrTabDropdownOpen}
+ trFilterBuilderExpr={trFilterBuilderExpr}
+ onTrFilterBuilderExprChange={(v) => { setTrFilterBuilderExpr(typeof v === 'function' ? v(trFilterBuilderExpr) : v); setTraversalPage(0) }}
+ trWhereBuilderExpr={trWhereBuilderExpr}
+ onTrWhereBuilderExprChange={(v) => { setTrWhereBuilderExpr(typeof v === 'function' ? v(trWhereBuilderExpr) : v); setTraversalPage(0) }}
+ trStagedWhereClauses={trStagedWhereClauses}
+ onTrStagedWhereClausesChange={setTrStagedWhereClauses}
+ trWhereInternalOp={trWhereInternalOp}
+ onTrWhereInternalOpChange={setTrWhereInternalOp}
+ trStagedSetKeys={trStagedSetKeys}
+ onTrStagedSetKeysChange={setTrStagedSetKeys}
+ trStagedSetMeta={trStagedSetMeta}
+ onTrStagedSetMetaChange={setTrStagedSetMeta}
+ trSetsInternalOp={trSetsInternalOp}
+ onTrSetsInternalOpChange={setTrSetsInternalOp}
+ trSetsDropdownOpen={trSetsDropdownOpen}
+ onTrSetsDropdownOpenChange={setTrSetsDropdownOpen}
+ trWhereClauseOpen={trWhereClauseOpen}
+ onTrWhereClauseOpenChange={setTrWhereClauseOpen}
+ trWhereFieldSearch={trWhereFieldSearch}
+ onTrWhereFieldSearchChange={setTrWhereFieldSearch}
+ trWhereFieldHighlight={trWhereFieldHighlight}
+ onTrWhereFieldHighlightChange={setTrWhereFieldHighlight}
+ trSortOrder={trSortOrder}
+ onTrSortOrderChange={(v) => { setTrSortOrder(typeof v === 'function' ? v(trSortOrder) : v); setTraversalPage(0) }}
+ trSortFieldDropdownOpen={trSortFieldDropdownOpen}
+ onTrSortFieldDropdownOpenChange={setTrSortFieldDropdownOpen}
+ trSortFieldSearch={trSortFieldSearch}
+ onTrSortFieldSearchChange={setTrSortFieldSearch}
+ trSortFieldHighlight={trSortFieldHighlight}
+ onTrSortFieldHighlightChange={setTrSortFieldHighlight}
+ trVisibleFields={trVisibleFields}
+ onTrVisibleFieldsChange={setTrVisibleFields}
+ trCustomQueryParams={trCustomQueryParams}
+ onTrCustomQueryParamsChange={(v) => { setTrCustomQueryParams(typeof v === 'function' ? v(trCustomQueryParams) : v); setTraversalPage(0) }}
+ trQueryPanelOpen={trQueryPanelOpen}
+ onTrQueryPanelOpenChange={setTrQueryPanelOpen}
+ trStagedQueryKey={trStagedQueryKey}
+ onTrStagedQueryKeyChange={setTrStagedQueryKey}
+ trStagedQueryValue={trStagedQueryValue}
+ onTrStagedQueryValueChange={setTrStagedQueryValue}
+ trStagedQueryRaw={trStagedQueryRaw}
+ onTrStagedQueryRawChange={setTrStagedQueryRaw}
+ trQueryInputMode={trQueryInputMode}
+ onTrQueryInputModeChange={setTrQueryInputMode}
+ trFilterThroughBuilderExpr={trFilterThroughBuilderExpr}
+ onTrFilterThroughBuilderExprChange={(v) => { setTrFilterThroughBuilderExpr(typeof v === 'function' ? v(trFilterThroughBuilderExpr) : v); setTraversalPage(0) }}
+ trStagedSetThroughKeys={trStagedSetThroughKeys}
+ onTrStagedSetThroughKeysChange={setTrStagedSetThroughKeys}
+ trStagedSetThroughMeta={trStagedSetThroughMeta}
+ onTrStagedSetThroughMetaChange={setTrStagedSetThroughMeta}
+ trSetsThroughInternalOp={trSetsThroughInternalOp}
+ onTrSetsThroughInternalOpChange={setTrSetsThroughInternalOp}
+ trSetsThroughDropdownOpen={trSetsThroughDropdownOpen}
+ onTrSetsThroughDropdownOpenChange={setTrSetsThroughDropdownOpen}
+ trWhereThroughBuilderExpr={trWhereThroughBuilderExpr}
+ onTrWhereThroughBuilderExprChange={(v) => { setTrWhereThroughBuilderExpr(typeof v === 'function' ? v(trWhereThroughBuilderExpr) : v); setTraversalPage(0) }}
+ trStagedWhereThroughClauses={trStagedWhereThroughClauses}
+ onTrStagedWhereThroughClausesChange={setTrStagedWhereThroughClauses}
+ trWhereThroughInternalOp={trWhereThroughInternalOp}
+ onTrWhereThroughInternalOpChange={setTrWhereThroughInternalOp}
+ trWhereThroughClauseOpen={trWhereThroughClauseOpen}
+ onTrWhereThroughClauseOpenChange={setTrWhereThroughClauseOpen}
+ trWhereThroughFieldSearch={trWhereThroughFieldSearch}
+ onTrWhereThroughFieldSearchChange={setTrWhereThroughFieldSearch}
+ trWhereThroughFieldHighlight={trWhereThroughFieldHighlight}
+ onTrWhereThroughFieldHighlightChange={setTrWhereThroughFieldHighlight}
+ traversalVisibleFields={traversalVisibleFields}
+ onTraversalVisibleFieldsChange={setTraversalVisibleFields}
+ fieldDisplayOrder={fieldDisplayOrder}
+ onFieldDisplayOrderChange={setFieldDisplayOrder}
+ onFetchRelation={onFetchRelatedRecord}
+ onResolveField={onResolveField}
+ onResolveTraversalField={onResolveTraversalField}
+ onResolveFieldWithTemplate={onResolveFieldWithTemplate}
+ onViewRecord={viewRecord}
+ />
+ )
 
  if (loading) {
  return (
@@ -2918,7 +3182,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  }
 
  return (
- <div className="border border-gray-200 dark:border-slate-800">
+ <div className={popupOnly ? undefined : 'border border-gray-200 dark:border-slate-800'}>
  <div ref={scrollContainerRef} className="overflow-x-auto bg-white dark:bg-transparent">
  {tooltip && (
  <div
@@ -2945,6 +3209,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  <span className="font-mono text-xs text-gray-700 dark:text-slate-300">{colTooltip.key}</span>
  </div>
  )}
+ {popupOnly && expandedRow && renderExpandedPanel(expandedRow)}
+ {!popupOnly && (
  <table className="text-sm" style={{ width: '100%' }}>
  <colgroup>
  {orderedColumns.map((col) => (
@@ -3130,45 +3396,18 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  className={`absolute top-full mt-1 z-[120] w-60 border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl font-normal normal-case tracking-normal text-xs text-gray-700 dark:text-slate-300 ${col.key === orderedColumns[0]?.key ? 'left-0' : 'right-0'}`}
  onClick={(e) => e.stopPropagation()}
  >
- <div className="max-h-56 overflow-y-auto">
- {showFieldsDialog.loading ? (
- <p className="px-3 py-3 text-gray-400 dark:text-slate-500">Loading…</p>
- ) : showFieldsDialog.fields.length === 0 ? (
- <p className="px-3 py-3 text-gray-400 dark:text-slate-500">No fields available</p>
- ) : (
- <table className="w-full">
- <thead className="sticky top-0 bg-gray-50 dark:bg-slate-800 text-[10px] uppercase tracking-wider text-gray-500 dark:text-slate-400">
- <tr>
- <th className="w-8 px-3 py-1.5" />
- <th className="px-1 py-1.5 text-left font-semibold">Field</th>
- </tr>
- </thead>
- <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
- {showFieldsDialog.fields.map((field) => (
- <tr key={field} className="hover:bg-gray-50 dark:hover:bg-slate-800/60">
- <td className="px-3 py-1">
- <input
- type="checkbox"
- id={`show-field-${col.key}-${field}`}
- checked={showFieldsDialog.selected.has(field)}
- onChange={(e) => setShowFieldsDialog((prev) => {
+ <ChipFieldsList
+ fields={showFieldsDialog.fields}
+ selected={showFieldsDialog.selected}
+ loading={showFieldsDialog.loading}
+ idPrefix={`show-field-${col.key}`}
+ onToggle={(field, checked) => setShowFieldsDialog((prev) => {
  const selected = new Set(prev.selected)
- if (e.target.checked) selected.add(field)
+ if (checked) selected.add(field)
  else selected.delete(field)
  return { ...prev, selected }
  })}
- className="w-3 h-3 accent-slate-500"
  />
- </td>
- <td className="px-1 py-1 font-mono">
- <label htmlFor={`show-field-${col.key}-${field}`} className="block cursor-pointer">{field}</label>
- </td>
- </tr>
- ))}
- </tbody>
- </table>
- )}
- </div>
  <div className="flex justify-end gap-2 px-3 py-2 border-t border-gray-100 dark:border-slate-800">
  <button
  type="button"
@@ -3357,145 +3596,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  {isExpanded && (
  <tr>
  <td colSpan={orderedColumns.length} className="p-0 border-b border-gray-200 dark:border-slate-700">
- <div style={{ position: 'sticky', left: 0, width: 'var(--cw, 100%)' }}>
- <ExpandedRowPanel
- row={row}
- itemKind={itemKind}
- fullRecord={fullRecord}
- fullRecordLoading={fullRecordLoading}
- traversals={traversals}
- selectedTraversal={selectedTraversal}
- onSelectTraversal={(t) => {
- setSelectedTraversal(t)
- setTraversalPage(0)
- setTraversalVisibleFields(null)
- setTraversalData([])
- setFieldDisplayOrder(null)
- }}
- traversalData={traversalData}
- traversalLoading={traversalLoading}
- traversalPage={traversalPage}
- traversalHasNextPage={traversalData.length === TRAVERSAL_PAGE_SIZE}
- onTraversalPrev={() => setTraversalPage((p) => Math.max(0, p - 1))}
- onTraversalNext={() => setTraversalPage((p) => p + 1)}
- onAddItem={
- (onTraversalRelateToList && relateTraversalIds?.has(selectedTraversal?.pathTemplate))
- ? () => onTraversalRelateToList(expandedRow, selectedTraversal)
- : selectedTraversal?.methods?.includes('post') && (onTraversalOpenCreate || onTraversalPost)
- ? () => {
- if (onTraversalOpenCreate) {
- onTraversalOpenCreate(expandedRow, selectedTraversal)
- } else {
- setTraversalActionModal({ type: 'post', body: '{\n \n}' })
- }
- }
- : undefined
- }
- onUpdateAll={selectedTraversal?.methods?.includes('patch') && onTraversalPatchAll ? () => setTraversalActionModal({ type: 'patch', body: '{\n \n}' }) : undefined}
- onDeleteAll={selectedTraversal?.methods?.includes('delete') && onTraversalDeleteAll ? () => setTraversalDeleteAllPending(true) : undefined}
- copiedId={copiedId}
- onCopyId={(id) => {
- navigator.clipboard.writeText(id).catch(() => {})
- setCopiedId(id)
- if (resetCopyTimerRef.current) clearTimeout(resetCopyTimerRef.current)
- resetCopyTimerRef.current = setTimeout(() => setCopiedId(null), 1800)
- }}
- onEdit={onRowClick ? () => onRowClick(row) : undefined}
- onActivate={onRowActivate ? () => setPendingActivateRow(row) : undefined}
- activateLabel={onRowActivate && row._validFromDateTime && row._validUntilDateTime ? 'Reactivate' : 'Activate'}
- onDeactivate={onRowDeactivate && computeRowStatus(row) === 'active' ? () => setPendingDeactivateRow(row) : undefined}
- onDelete={onRowDelete ? () => setPendingDeleteRow(row) : undefined}
- onViewTraversalItem={onFetchRelatedRecord ? (item) => {
- const id = item._id ?? item.id
- if (id) {
- setRelatedRecordModal({ loading: true, record: null, navItem: null, error: null })
- onFetchRelatedRecord(id, selectedTraversal?.subResource)
- .then((result) => setRelatedRecordModal({ loading: false, record: result?.record ?? item, navItem: result?.navItem ?? null, error: null }))
- .catch(() => setRelatedRecordModal({ loading: false, record: item, navItem: null, error: null }))
- } else {
- setRelatedRecordModal({ loading: false, record: item, navItem: null, error: null })
- }
- } : undefined}
- trActiveFilterTab={trActiveFilterTab}
- onTrActiveFilterTabChange={setTrActiveFilterTab}
- trTabDropdownOpen={trTabDropdownOpen}
- onTrTabDropdownOpenChange={setTrTabDropdownOpen}
- trFilterBuilderExpr={trFilterBuilderExpr}
- onTrFilterBuilderExprChange={(v) => { setTrFilterBuilderExpr(typeof v === 'function' ? v(trFilterBuilderExpr) : v); setTraversalPage(0) }}
- trWhereBuilderExpr={trWhereBuilderExpr}
- onTrWhereBuilderExprChange={(v) => { setTrWhereBuilderExpr(typeof v === 'function' ? v(trWhereBuilderExpr) : v); setTraversalPage(0) }}
- trStagedWhereClauses={trStagedWhereClauses}
- onTrStagedWhereClausesChange={setTrStagedWhereClauses}
- trWhereInternalOp={trWhereInternalOp}
- onTrWhereInternalOpChange={setTrWhereInternalOp}
- trStagedSetKeys={trStagedSetKeys}
- onTrStagedSetKeysChange={setTrStagedSetKeys}
- trStagedSetMeta={trStagedSetMeta}
- onTrStagedSetMetaChange={setTrStagedSetMeta}
- trSetsInternalOp={trSetsInternalOp}
- onTrSetsInternalOpChange={setTrSetsInternalOp}
- trSetsDropdownOpen={trSetsDropdownOpen}
- onTrSetsDropdownOpenChange={setTrSetsDropdownOpen}
- trWhereClauseOpen={trWhereClauseOpen}
- onTrWhereClauseOpenChange={setTrWhereClauseOpen}
- trWhereFieldSearch={trWhereFieldSearch}
- onTrWhereFieldSearchChange={setTrWhereFieldSearch}
- trWhereFieldHighlight={trWhereFieldHighlight}
- onTrWhereFieldHighlightChange={setTrWhereFieldHighlight}
- trSortOrder={trSortOrder}
- onTrSortOrderChange={(v) => { setTrSortOrder(typeof v === 'function' ? v(trSortOrder) : v); setTraversalPage(0) }}
- trSortFieldDropdownOpen={trSortFieldDropdownOpen}
- onTrSortFieldDropdownOpenChange={setTrSortFieldDropdownOpen}
- trSortFieldSearch={trSortFieldSearch}
- onTrSortFieldSearchChange={setTrSortFieldSearch}
- trSortFieldHighlight={trSortFieldHighlight}
- onTrSortFieldHighlightChange={setTrSortFieldHighlight}
- trVisibleFields={trVisibleFields}
- onTrVisibleFieldsChange={setTrVisibleFields}
- trCustomQueryParams={trCustomQueryParams}
- onTrCustomQueryParamsChange={(v) => { setTrCustomQueryParams(typeof v === 'function' ? v(trCustomQueryParams) : v); setTraversalPage(0) }}
- trQueryPanelOpen={trQueryPanelOpen}
- onTrQueryPanelOpenChange={setTrQueryPanelOpen}
- trStagedQueryKey={trStagedQueryKey}
- onTrStagedQueryKeyChange={setTrStagedQueryKey}
- trStagedQueryValue={trStagedQueryValue}
- onTrStagedQueryValueChange={setTrStagedQueryValue}
- trStagedQueryRaw={trStagedQueryRaw}
- onTrStagedQueryRawChange={setTrStagedQueryRaw}
- trQueryInputMode={trQueryInputMode}
- onTrQueryInputModeChange={setTrQueryInputMode}
- trFilterThroughBuilderExpr={trFilterThroughBuilderExpr}
- onTrFilterThroughBuilderExprChange={(v) => { setTrFilterThroughBuilderExpr(typeof v === 'function' ? v(trFilterThroughBuilderExpr) : v); setTraversalPage(0) }}
- trStagedSetThroughKeys={trStagedSetThroughKeys}
- onTrStagedSetThroughKeysChange={setTrStagedSetThroughKeys}
- trStagedSetThroughMeta={trStagedSetThroughMeta}
- onTrStagedSetThroughMetaChange={setTrStagedSetThroughMeta}
- trSetsThroughInternalOp={trSetsThroughInternalOp}
- onTrSetsThroughInternalOpChange={setTrSetsThroughInternalOp}
- trSetsThroughDropdownOpen={trSetsThroughDropdownOpen}
- onTrSetsThroughDropdownOpenChange={setTrSetsThroughDropdownOpen}
- trWhereThroughBuilderExpr={trWhereThroughBuilderExpr}
- onTrWhereThroughBuilderExprChange={(v) => { setTrWhereThroughBuilderExpr(typeof v === 'function' ? v(trWhereThroughBuilderExpr) : v); setTraversalPage(0) }}
- trStagedWhereThroughClauses={trStagedWhereThroughClauses}
- onTrStagedWhereThroughClausesChange={setTrStagedWhereThroughClauses}
- trWhereThroughInternalOp={trWhereThroughInternalOp}
- onTrWhereThroughInternalOpChange={setTrWhereThroughInternalOp}
- trWhereThroughClauseOpen={trWhereThroughClauseOpen}
- onTrWhereThroughClauseOpenChange={setTrWhereThroughClauseOpen}
- trWhereThroughFieldSearch={trWhereThroughFieldSearch}
- onTrWhereThroughFieldSearchChange={setTrWhereThroughFieldSearch}
- trWhereThroughFieldHighlight={trWhereThroughFieldHighlight}
- onTrWhereThroughFieldHighlightChange={setTrWhereThroughFieldHighlight}
- traversalVisibleFields={traversalVisibleFields}
- onTraversalVisibleFieldsChange={setTraversalVisibleFields}
- fieldDisplayOrder={fieldDisplayOrder}
- onFieldDisplayOrderChange={setFieldDisplayOrder}
- onFetchRelation={onFetchRelatedRecord}
- onResolveField={onResolveField}
- onResolveTraversalField={onResolveTraversalField}
- onResolveFieldWithTemplate={onResolveFieldWithTemplate}
- onViewRecord={viewRecord}
- />
+ <div style={{ position: panelPopupOpen ? 'static' : 'sticky', left: 0, width: 'var(--cw, 100%)' }}>
+ {renderExpandedPanel(row)}
  </div>
  </td>
  </tr>
@@ -3505,6 +3607,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  })}
  </tbody>
  </table>
+ )}
 
  <ConfirmDialog
  open={pendingDeleteRow !== null}

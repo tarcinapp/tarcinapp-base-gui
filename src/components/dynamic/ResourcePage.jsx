@@ -12,7 +12,23 @@ import VisualWhereFilterBuilder from '../ui/VisualWhereFilterBuilder'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import DateTimePicker from '../ui/DateTimePicker'
 import { buildFilterExprQuery, applyExprToQS, buildBlockFromKeys, appendBlock, makeOr, makeSet } from '../../utils/filterExpr'
-import { buildWhereFilterQuery, applyWhereExprToQS, buildWhereBlockFromClauses, appendWhereBlock, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
+import { buildWhereFilterQuery, applyWhereExprToQS, buildWhereBlockFromClauses, appendWhereBlock, makeWhereCondition, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
+
+/**
+ * Applies the where builder expression and the search box text to qs.
+ * When filter[where] is declared in the OAS the search is a case-insensitive
+ * `_name` regexp ANDed with the where builder expression; otherwise falls back to ?s=.
+ */
+function applyWhereAndSearch(qs, navItem, whereExpr, search) {
+  if (search && navItem?.hasFilterWhere) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    const searchCond = makeWhereCondition('_name', 'regexp', `/.*${escaped}.*/i`)
+    buildWhereFilterQuery(qs, appendWhereBlock(whereExpr, searchCond, 'and'))
+    return
+  }
+  buildWhereFilterQuery(qs, whereExpr)
+  if (search && navItem?.hasSimplifiedSearch) qs.set('s', search)
+}
 
 function buildItemPath(template, id) {
  return template.replace(/\{[^}]+\}/, encodeURIComponent(id))
@@ -862,18 +878,14 @@ export default function ResourcePage() {
  qs.set(paginationKeys.limitKey, String(pageSize))
  qs.set(paginationKeys.skipKey, String(page * pageSize))
  buildFilterExprQuery(qs, filterBuilderExpr)
- buildWhereFilterQuery(qs, whereBuilderExpr)
- if (debouncedSearch) {
- if (navItem?.hasSimplifiedSearch) qs.set('s', debouncedSearch)
- else qs.set('filter[where][_name][regexp]', `.*${debouncedSearch}.*`)
- }
+ applyWhereAndSearch(qs, navItem, whereBuilderExpr, debouncedSearch)
  if (selectedQ) qs.set('q', selectedQ)
  if (selectedFieldset) qs.set('fieldset', selectedFieldset)
  buildFilterFieldsParams(qs, fieldRetrievalEntries)
  buildFilterOrderParams(qs, sortOrder)
  for (const p of customQueryParams) { if (p.key.trim()) qs.append(p.key.trim(), p.value) }
  return formatQueryPreview(qs)
- }, [page, pageSize, paginationKeys.limitKey, paginationKeys.skipKey, filterBuilderExpr, whereBuilderExpr, debouncedSearch, selectedQ, selectedFieldset, fieldRetrievalEntries, sortOrder, customQueryParams])
+ }, [page, pageSize, paginationKeys.limitKey, paginationKeys.skipKey, filterBuilderExpr, whereBuilderExpr, navItem, debouncedSearch, selectedQ, selectedFieldset, fieldRetrievalEntries, sortOrder, customQueryParams])
 
  useEffect(() => {
  setPage(0)
@@ -1121,11 +1133,7 @@ export default function ResourcePage() {
   qs.set(paginationKeys.limitKey, String(pageSize))
   qs.set(paginationKeys.skipKey, String(page * pageSize))
   buildFilterExprQuery(qs, filterBuilderExpr)
-  buildWhereFilterQuery(qs, whereBuilderExpr)
-  if (debouncedSearch) {
-  if (navItem?.hasSimplifiedSearch) qs.set('s', debouncedSearch)
-  else qs.set('filter[where][_name][regexp]', `.*${debouncedSearch}.*`)
-  }
+  applyWhereAndSearch(qs, navItem, whereBuilderExpr, debouncedSearch)
   if (selectedQ) qs.set('q', selectedQ)
   if (selectedFieldset) qs.set('fieldset', selectedFieldset)
   buildFilterFieldsParams(qs, fieldRetrievalEntries)
@@ -1139,7 +1147,7 @@ export default function ResourcePage() {
  setResponseStatus(status)
  setRequestHeaders(reqHeaders ?? null)
  return data ?? []
- }, [getWithMeta, navItem?.collectionPath, page, pageSize, paginationKeys.limitKey, paginationKeys.skipKey, filterBuilderExpr, whereBuilderExpr, debouncedSearch, selectedQ, selectedFieldset, fieldRetrievalEntries, sortOrder, customQueryParams])
+ }, [getWithMeta, navItem?.collectionPath, page, pageSize, paginationKeys.limitKey, paginationKeys.skipKey, filterBuilderExpr, whereBuilderExpr, navItem, debouncedSearch, selectedQ, selectedFieldset, fieldRetrievalEntries, sortOrder, customQueryParams])
 
  const { data, loading, error, refresh } = useResourceList(fetcher)
 
@@ -1879,7 +1887,9 @@ export default function ResourcePage() {
  })
  }}
  className={`relative flex items-center justify-center flex-shrink-0 transition-colors border-r border-gray-200 dark:border-slate-700 w-9 self-stretch min-h-[36px] ${
- filterPanelOpen || activeFilterCount > 0
+ filterPanelOpen
+ ? 'bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-slate-200'
+ : activeFilterCount > 0
  ? 'bg-blue-700 text-white hover:bg-blue-600'
  : 'bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white'
  }`}
@@ -1888,7 +1898,7 @@ export default function ResourcePage() {
  aria-expanded={filterPanelOpen}
  >
  {filterPanelOpen ? (
- <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true">
+ <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24" aria-hidden="true">
  <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
  </svg>
  ) : (

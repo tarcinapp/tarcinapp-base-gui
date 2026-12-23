@@ -22,6 +22,9 @@ const BASE_TYPE_LABEL = {
 
 const BASE_TYPE_ORDER = ['entity', 'list', 'relation', 'entity-reaction', 'list-reaction']
 
+/** Insert spaces between words in camel/Pascal-case labels (e.g. "HomeSliders" -> "Home Sliders"). */
+const spaceWords = (label) => label.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+
 /** Group navItems by baseType, preserving BASE_TYPE_ORDER. Unknown types go last. */
 function groupByBaseType(navItems) {
  const groups = {}
@@ -85,12 +88,12 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  end
  title={collapsed ? 'Dashboard' : undefined}
  className={({ isActive }) =>
- `flex items-center text-xs transition-all duration-150 ${
+ `flex items-center text-sm rounded-md transition-all duration-150 ${
  collapsed ? 'justify-center px-0 py-1.5' : 'gap-2 px-2.5 py-1.5'
  } ${
  isActive
- ? 'bg-blue-600 text-white font-medium'
- : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+ ? 'bg-gray-100 text-black font-medium dark:bg-slate-800 dark:text-white'
+ : 'text-gray-500 dark:text-slate-400 hover:bg-gray-50 hover:text-gray-700 dark:hover:bg-slate-800/60 dark:hover:text-slate-200'
  }`
  }
  >
@@ -101,8 +104,8 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  {navGroups.map(({ baseType, items }) => (
  <div key={baseType}>
  {!collapsed && (
- <p className="px-2 pt-3 pb-0.5 text-[10px] font-semibold text-gray-400 dark:text-slate-500 tracking-wider">
- {((s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase())(BASE_TYPE_LABEL[baseType] ?? baseType)}
+ <p className="px-2 pt-3 pb-0.5 text-[11px] font-semibold uppercase text-gray-400 dark:text-slate-500 tracking-wider">
+ {BASE_TYPE_LABEL[baseType] ?? baseType}
  </p>
  )}
  {items.map((item) => {
@@ -112,19 +115,19 @@ export default function Sidebar({ collapsed = false, onToggle }) {
  <div className="flex items-center">
  <NavLink
  to={item.routePath}
- title={collapsed ? item.label : undefined}
+ title={collapsed ? spaceWords(item.label) : undefined}
  className={({ isActive }) =>
- `flex items-center text-xs transition-all duration-150 ${
+ `flex items-center text-sm rounded-md transition-all duration-150 ${
  collapsed ? 'flex-1 justify-center px-0 py-1.5' : 'flex-1 gap-2 px-2.5 py-1.5'
  } ${
  isActive
- ? 'bg-blue-600 text-white font-medium'
- : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+ ? 'bg-gray-100 text-black font-medium dark:bg-slate-800 dark:text-white'
+ : 'text-gray-500 dark:text-slate-400 hover:bg-gray-50 hover:text-gray-700 dark:hover:bg-slate-800/60 dark:hover:text-slate-200'
  }`
  }
  >
  <NavIcon d={iconPath} />
- {!collapsed && item.label}
+ {!collapsed && spaceWords(item.label)}
  </NavLink>
 
  </div>
