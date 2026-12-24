@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext'
 import { parseOasSpec, deriveColumns, resolvePaginationQueryKeys, getPostBodySchema, isResolvableValue } from '../../utils/oasParser'
 import { useApiClient } from '../../services/apiClient'
 import { useResourceList } from '../../hooks/useResourceList'
-import DataGrid from '../ui/DataGrid'
+import DataGrid, { renderRelatedViewPopup } from '../ui/DataGrid'
 import Toast from '../ui/Toast'
 import VisualFilterBuilder from '../ui/VisualFilterBuilder'
 import VisualWhereFilterBuilder from '../ui/VisualWhereFilterBuilder'
@@ -854,6 +854,7 @@ export default function ResourcePage() {
  const [fieldDisplayMode, setFieldDisplayMode] = useState('HIDE') // 'HIDE' | 'SHOW'
  const [selectedRowIds, setSelectedRowIds] = useState(new Set())
  const [hiddenRecordIds, setHiddenRecordIds] = useState(new Set())
+ const [isGridPopupOpen, setIsGridPopupOpen] = useState(false)
  const [hiddenRecordMeta, setHiddenRecordMeta] = useState({})
  const [hideMarkedRows, setHideMarkedRows] = useState(true)
  const [pendingBulkAction, setPendingBulkAction] = useState(null)
@@ -1170,52 +1171,52 @@ export default function ResourcePage() {
  }, [availableFields, fieldSelectorState])
 
  const handleDeleteRow = useCallback(
- async (row) => {
- try {
- setToastError(null)
- const id = row?._id ?? row?.id
- if (!id || !navItem?.itemPathTemplate) return
- await del(buildItemPath(navItem.itemPathTemplate, id))
- await refresh()
- } catch (err) {
- setToastError(err?.message ?? 'Delete failed')
- }
- },
- [del, navItem?.itemPathTemplate, refresh]
+   async (row, targetNavItem = navItem) => {
+     try {
+       setToastError(null)
+       const id = row?._id ?? row?.id
+       if (!id || !targetNavItem?.itemPathTemplate) return
+       await del(buildItemPath(targetNavItem.itemPathTemplate, id))
+       await refresh()
+     } catch (err) {
+       setToastError(err?.message ?? 'Delete failed')
+     }
+   },
+   [del, navItem, refresh]
  )
 
  const handleActivateRow = useCallback(
- async (row) => {
- try {
- setToastError(null)
- const id = row?._id ?? row?.id
- if (!id || !navItem?.itemPathTemplate) return
- const bothEmpty = !row._validFromDateTime && !row._validUntilDateTime
- const payload = bothEmpty
- ? { _validFromDateTime: new Date().toISOString() }
- : { _validUntilDateTime: null }
- await patch(buildItemPath(navItem.itemPathTemplate, id), payload)
- await refresh()
- } catch (err) {
- setToastError(err?.message ?? 'Activate failed')
- }
- },
- [patch, navItem?.itemPathTemplate, refresh]
+   async (row, targetNavItem = navItem) => {
+     try {
+       setToastError(null)
+       const id = row?._id ?? row?.id
+       if (!id || !targetNavItem?.itemPathTemplate) return
+       const bothEmpty = !row._validFromDateTime && !row._validUntilDateTime
+       const payload = bothEmpty
+         ? { _validFromDateTime: new Date().toISOString() }
+         : { _validUntilDateTime: null }
+       await patch(buildItemPath(targetNavItem.itemPathTemplate, id), payload)
+       await refresh()
+     } catch (err) {
+       setToastError(err?.message ?? 'Activate failed')
+     }
+   },
+   [patch, navItem, refresh]
  )
 
  const handleDeactivateRow = useCallback(
- async (row) => {
- try {
- setToastError(null)
- const id = row?._id ?? row?.id
- if (!id || !navItem?.itemPathTemplate) return
- await patch(buildItemPath(navItem.itemPathTemplate, id), { _validUntilDateTime: new Date().toISOString() })
- await refresh()
- } catch (err) {
- setToastError(err?.message ?? 'Deactivate failed')
- }
- },
- [patch, navItem?.itemPathTemplate, refresh]
+   async (row, targetNavItem = navItem) => {
+     try {
+       setToastError(null)
+       const id = row?._id ?? row?.id
+       if (!id || !targetNavItem?.itemPathTemplate) return
+       await patch(buildItemPath(targetNavItem.itemPathTemplate, id), { _validUntilDateTime: new Date().toISOString() })
+       await refresh()
+     } catch (err) {
+       setToastError(err?.message ?? 'Deactivate failed')
+     }
+   },
+   [patch, navItem, refresh]
  )
 
  const handleFetchItem = useCallback(async (row) => {
@@ -1673,14 +1674,22 @@ export default function ResourcePage() {
  const fullRequestUrl = `${endpoint ?? ''}${navItem?.collectionPath ?? ''}${querySummary}`
 
  const handleRowClick = useCallback(
- (row) => {
- if (!navItem?.itemPathTemplate) return
- const id = row?._id ?? row?.id
- if (!id) return
- navigate(`/r/${tagSlug}/item/${encodeURIComponent(id)}`)
- },
- [navigate, navItem?.itemPathTemplate, tagSlug]
+   (row, targetNavItem = navItem) => {
+     if (!targetNavItem?.itemPathTemplate) return
+     const id = row?._id ?? row?.id
+     if (!id) return
+     const slug = targetNavItem?.id ?? tagSlug
+     navigate(`/r/${slug}/item/${encodeURIComponent(id)}`)
+   },
+   [navigate, navItem, tagSlug]
  )
+
+ const popupRowActions = {
+   onRowClick: handleRowClick,
+   onRowDelete: handleDeleteRow,
+   onRowActivate: handleActivateRow,
+   onRowDeactivate: handleDeactivateRow,
+ }
 
  const handleCreate = useCallback(async () => {
  if (!navItem?.collectionPath) return
@@ -3017,139 +3026,150 @@ export default function ResourcePage() {
  />
  {/* Modal panel */}
  <div className="relative z-10 w-full max-w-2xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
- {/* Header */}
- <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0">
- <p className="text-sm font-semibold text-gray-800 dark:text-slate-200">Create new item</p>
- <button
- onClick={() => setCreateOpen(false)}
- className="flex items-center justify-center w-7 h-7 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white transition-colors"
- aria-label="Close"
- >
- <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
- </svg>
- </button>
- </div>
+   {/* Header */}
+   <div className="flex items-start justify-between gap-2 flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
+     <div className="min-w-0">
+       <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">{navItem?.label ?? 'Create'}</div>
+       <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate">Create new item</div>
+     </div>
+     <button
+       type="button"
+       onClick={() => setCreateOpen(false)}
+       className="ml-auto flex-shrink-0 flex items-center justify-center w-8 h-8 -mt-1 -mr-1.5 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+       title="Close pop-up"
+       aria-label="Close pop-up"
+     >
+       <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+         <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+       </svg>
+     </button>
+   </div>
 
- {/* Tab bar */}
- {writableFields.length > 0 && (
- <div className="flex border-b border-gray-200 dark:border-slate-700 px-4 shrink-0">
- <button
- onClick={() => handleCreateTabSwitch('form')}
- className={`px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
- createTab === 'form'
- ? 'border-blue-500 text-blue-500 dark:text-blue-400'
- : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200'
- }`}
- >
- Form
- </button>
- <button
- onClick={() => handleCreateTabSwitch('json')}
- className={`px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
- createTab === 'json'
- ? 'border-blue-500 text-blue-500 dark:text-blue-400'
- : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200'
- }`}
- >
- JSON
- </button>
- </div>
- )}
+   {/* Tab bar */}
+   {writableFields.length > 0 && (
+     <div className="flex items-stretch border-b border-gray-200 dark:border-slate-800 flex-shrink-0">
+       <div className="flex items-stretch overflow-x-auto min-w-0">
+         <button
+           type="button"
+           onClick={() => handleCreateTabSwitch('form')}
+           className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
+             createTab === 'form'
+               ? 'border-blue-500 text-blue-600 dark:text-blue-300'
+               : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
+           }`}
+         >
+           Form
+         </button>
+         <button
+           type="button"
+           onClick={() => handleCreateTabSwitch('json')}
+           className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
+             createTab === 'json'
+               ? 'border-blue-500 text-blue-600 dark:text-blue-300'
+               : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
+           }`}
+         >
+           JSON
+         </button>
+       </div>
+     </div>
+   )}
 
- {/* Content */}
- <div className="p-4 space-y-4 overflow-y-auto">
+   {/* Content */}
+   <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 dark:bg-slate-900/60 p-4 space-y-4">
 
- {/* Form tab */}
- {createTab === 'form' && writableFields.length > 0 && (
- <div className="space-y-3">
- {primaryCreateFields.length > 0 && (
- <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
- {primaryCreateFields.map((field) => (
- <div key={field.name} className="flex flex-col gap-1">
- <label className="text-xs text-gray-500 dark:text-slate-400 font-mono flex items-center gap-0.5">
- {field.name}
- {field.required && <span className="text-red-400">*</span>}
- </label>
- {renderCreateField(
- field,
- createFormValues[field.name],
- (v) => setCreateFormValues((prev) => ({ ...prev, [field.name]: v }))
- )}
- {field.description && (
- <p className="text-[10px] text-gray-400 dark:text-slate-500">{field.description}</p>
- )}
- </div>
- ))}
- </div>
- )}
- {primaryCreateFields.length > 0 && managedCreateFields.length > 0 && (
- <hr className="border-gray-200 dark:border-slate-700" />
- )}
- {managedCreateFields.length > 0 && (
- <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
- {managedCreateFields.map((field) => (
- <div key={field.name} className="flex flex-col gap-1">
- <label className="text-xs text-gray-500 dark:text-slate-400 font-mono flex items-center gap-0.5">
- {field.name}
- {field.required && <span className="text-red-400">*</span>}
- </label>
- {renderCreateField(
- field,
- createFormValues[field.name],
- (v) => setCreateFormValues((prev) => ({ ...prev, [field.name]: v }))
- )}
- {field.description && (
- <p className="text-[10px] text-gray-400 dark:text-slate-500">{field.description}</p>
- )}
- </div>
- ))}
- </div>
- )}
- </div>
- )}
+     {/* Form tab */}
+     {createTab === 'form' && writableFields.length > 0 && (
+       <div className="space-y-3">
+         {primaryCreateFields.length > 0 && (
+           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+             {primaryCreateFields.map((field) => (
+               <div key={field.name} className="flex flex-col gap-1">
+                 <label className="text-xs text-gray-500 dark:text-slate-400 font-mono flex items-center gap-0.5">
+                   {field.name}
+                   {field.required && <span className="text-red-400">*</span>}
+                 </label>
+                 {renderCreateField(
+                   field,
+                   createFormValues[field.name],
+                   (v) => setCreateFormValues((prev) => ({ ...prev, [field.name]: v }))
+                 )}
+                 {field.description && (
+                   <p className="text-[10px] text-gray-400 dark:text-slate-500">{field.description}</p>
+                 )}
+               </div>
+             ))}
+           </div>
+         )}
+         {primaryCreateFields.length > 0 && managedCreateFields.length > 0 && (
+           <hr className="border-gray-200 dark:border-slate-700" />
+         )}
+         {managedCreateFields.length > 0 && (
+           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+             {managedCreateFields.map((field) => (
+               <div key={field.name} className="flex flex-col gap-1">
+                 <label className="text-xs text-gray-500 dark:text-slate-400 font-mono flex items-center gap-0.5">
+                   {field.name}
+                   {field.required && <span className="text-red-400">*</span>}
+                 </label>
+                 {renderCreateField(
+                   field,
+                   createFormValues[field.name],
+                   (v) => setCreateFormValues((prev) => ({ ...prev, [field.name]: v }))
+                 )}
+                 {field.description && (
+                   <p className="text-[10px] text-gray-400 dark:text-slate-500">{field.description}</p>
+                 )}
+               </div>
+             ))}
+           </div>
+         )}
+       </div>
+     )}
 
- {/* JSON tab (or fallback when no schema) */}
- {(createTab === 'json' || writableFields.length === 0) && (
- <textarea
- rows={12}
- value={createPayload}
- onChange={(e) => setCreatePayload(e.target.value)}
- className="w-full bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-3 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
- />
- )}
+     {/* JSON tab (or fallback when no schema) */}
+     {(createTab === 'json' || writableFields.length === 0) && (
+       <textarea
+         rows={12}
+         value={createPayload}
+         onChange={(e) => setCreatePayload(e.target.value)}
+         className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-3 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+       />
+     )}
+   </div>
 
- {/* Actions */}
- <div className="flex items-center gap-2 pt-1">
- <button
- onClick={handleCreate}
- disabled={creating}
- className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white"
- >
- {creating ? 'Creating...' : 'Create'}
- </button>
- <button
- onClick={() => setCreateOpen(false)}
- className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300"
- >
- Cancel
- </button>
- </div>
-
- {/* Validation errors */}
- {createError && (
- <div className="text-red-400 text-sm space-y-1">
- <p>{createError.message}</p>
- {createError.details?.length > 0 && (
- <ul className="list-disc list-inside space-y-0.5 text-red-300">
- {createError.details.map((d, i) => (
- <li key={i}>{d.field ? `${d.field}: ${d.message}` : d.message}</li>
- ))}
- </ul>
- )}
- </div>
- )}
- </div>
+   {/* Sticky footer — action buttons */}
+   <div className="flex flex-col gap-2 px-4 py-3 border-t border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex-shrink-0">
+     {createError && (
+       <div className="text-red-400 text-sm space-y-1">
+         <p>{createError.message}</p>
+         {createError.details?.length > 0 && (
+           <ul className="list-disc list-inside space-y-0.5 text-red-300 text-xs">
+             {createError.details.map((d, i) => (
+               <li key={i}>{d.field ? `${d.field}: ${d.message}` : d.message}</li>
+             ))}
+           </ul>
+         )}
+       </div>
+     )}
+     <div className="flex items-center gap-2">
+       <button
+         type="button"
+         onClick={handleCreate}
+         disabled={creating}
+         className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition-colors"
+       >
+         {creating ? 'Creating…' : 'Create'}
+       </button>
+       <button
+         type="button"
+         onClick={() => setCreateOpen(false)}
+         className="px-3 py-1.5 text-xs border border-gray-200 dark:border-slate-600 text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300 hover:border-gray-300 dark:hover:border-slate-500 transition-colors"
+       >
+         Cancel
+       </button>
+     </div>
+   </div>
  </div>
  </div>
  )}
@@ -3160,45 +3180,52 @@ export default function ResourcePage() {
  <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setTraversalCreateState(null)} />
  <div className="relative z-10 w-full max-w-2xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
  {/* Header */}
- <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0">
- <p className="text-sm font-semibold text-gray-800 dark:text-slate-200">
- Add to <span className="text-blue-500 dark:text-blue-400">{traversalCreateState.traversal.label}</span>
- </p>
- <button
- onClick={() => setTraversalCreateState(null)}
- className="flex items-center justify-center w-7 h-7 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white transition-colors"
- aria-label="Close"
- >
- <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
- </svg>
- </button>
+ <div className="flex items-start justify-between gap-2 flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
+   <div className="min-w-0">
+     <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">{traversalCreateState.traversal.label}</div>
+     <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate">Add to {traversalCreateState.traversal.label}</div>
+   </div>
+   <button
+     type="button"
+     onClick={() => setTraversalCreateState(null)}
+     className="ml-auto flex-shrink-0 flex items-center justify-center w-8 h-8 -mt-1 -mr-1.5 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+     title="Close pop-up"
+     aria-label="Close pop-up"
+   >
+     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+     </svg>
+   </button>
  </div>
 
  {/* Tab bar */}
  {traversalCreateWritableFields.length > 0 && (
- <div className="flex border-b border-gray-200 dark:border-slate-700 px-4 shrink-0">
- <button
- onClick={() => handleTraversalCreateTabSwitch('form')}
- className={`px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
- traversalCreateTab === 'form'
- ? 'border-blue-500 text-blue-500 dark:text-blue-400'
- : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200'
- }`}
- >
- Form
- </button>
- <button
- onClick={() => handleTraversalCreateTabSwitch('json')}
- className={`px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
- traversalCreateTab === 'json'
- ? 'border-blue-500 text-blue-500 dark:text-blue-400'
- : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200'
- }`}
- >
- JSON
- </button>
- </div>
+   <div className="flex items-stretch border-b border-gray-200 dark:border-slate-800 flex-shrink-0">
+     <div className="flex items-stretch overflow-x-auto min-w-0">
+       <button
+         type="button"
+         onClick={() => handleTraversalCreateTabSwitch('form')}
+         className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
+           traversalCreateTab === 'form'
+             ? 'border-blue-500 text-blue-600 dark:text-blue-300'
+             : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
+         }`}
+       >
+         Form
+       </button>
+       <button
+         type="button"
+         onClick={() => handleTraversalCreateTabSwitch('json')}
+         className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
+           traversalCreateTab === 'json'
+             ? 'border-blue-500 text-blue-600 dark:text-blue-300'
+             : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
+         }`}
+       >
+         JSON
+       </button>
+     </div>
+   </div>
  )}
 
  {/* Content */}
@@ -3269,63 +3296,67 @@ export default function ResourcePage() {
  </div>
 
  {/* Sticky footer: error + actions */}
- <div className="px-4 pb-4 pt-3 space-y-3 shrink-0 border-t border-gray-200 dark:border-slate-700/50">
- {/* Validation errors */}
- {traversalCreateError && (
- <div className="text-red-400 text-sm space-y-1">
- <p>{traversalCreateError.message}</p>
- {traversalCreateError.details?.length > 0 && (
- <ul className="list-disc list-inside space-y-0.5 text-red-300">
- {traversalCreateError.details.map((d, i) => (
- <li key={i}>{d.path ? `${d.path}: ${d.message}` : d.field ? `${d.field}: ${d.message}` : d.message}</li>
- ))}
- </ul>
- )}
+ <div className="flex flex-col gap-2 px-4 py-3 border-t border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex-shrink-0">
+   {traversalCreateError && (
+     <div className="text-red-400 text-sm space-y-1">
+       <p>{traversalCreateError.message}</p>
+       {traversalCreateError.details?.length > 0 && (
+         <ul className="list-disc list-inside space-y-0.5 text-red-300 text-xs">
+           {traversalCreateError.details.map((d, i) => (
+             <li key={i}>{d.path ? `${d.path}: ${d.message}` : d.field ? `${d.field}: ${d.message}` : d.message}</li>
+           ))}
+         </ul>
+       )}
+     </div>
+   )}
+   <div className="flex items-center gap-2">
+     <button
+       type="button"
+       onClick={handleTraversalCreate}
+       disabled={traversalCreating}
+       className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition-colors"
+     >
+       {traversalCreating ? 'Creating…' : 'Create'}
+     </button>
+     <button
+       type="button"
+       onClick={() => setTraversalCreateState(null)}
+       className="px-3 py-1.5 text-xs border border-gray-200 dark:border-slate-600 text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300 hover:border-gray-300 dark:hover:border-slate-500 transition-colors"
+     >
+       Cancel
+     </button>
+   </div>
  </div>
- )}
- {/* Actions */}
- <div className="flex items-center gap-2">
- <button
- onClick={handleTraversalCreate}
- disabled={traversalCreating}
- className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white"
- >
- {traversalCreating ? 'Creating...' : 'Create'}
- </button>
- <button
- onClick={() => setTraversalCreateState(null)}
- className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300"
- >
- Cancel
- </button>
- </div>
- </div>
- </div>
- </div>
- )}
+</div>
+</div>
+)}
 
- {/* Relate modal (bidirectional: entity→pick list, or list→pick entity) */}
- {listRelateState && (
- <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
- <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setListRelateState(null)} />
- <div className="relative z-10 w-full max-w-2xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
+{/* Relate modal (bidirectional: entity→pick list, or list→pick entity) */}
+{listRelateState && (
+<div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+<div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setListRelateState(null)} />
+<div className="relative z-10 w-full max-w-2xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
  {/* Header */}
- <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0">
- <div>
- <p className="text-sm font-semibold text-gray-800 dark:text-slate-200">
- {listRelateState.mode === 'entity-pick' ? 'Add entity to list' : 'Relate to existing list'}
- </p>
- <p className="text-[11px] text-gray-400 dark:text-slate-500 mt-0.5">via <span className="text-gray-600 dark:text-slate-400">{listRelateState.traversal.label}</span></p>
- </div>
- <button
- onClick={() => setListRelateState(null)}
- className="flex items-center justify-center w-7 h-7 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white transition-colors"
- aria-label="Close"
- >
- <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
- </svg>
- </button>
+ <div className="flex items-start justify-between gap-2 flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
+   <div className="min-w-0">
+     <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">
+       via {listRelateState.traversal.label}
+     </div>
+     <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate">
+       {listRelateState.mode === 'entity-pick' ? 'Add entity to list' : 'Relate to existing list'}
+     </div>
+   </div>
+   <button
+     type="button"
+     onClick={() => setListRelateState(null)}
+     className="ml-auto flex-shrink-0 flex items-center justify-center w-8 h-8 -mt-1 -mr-1.5 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+     title="Close pop-up"
+     aria-label="Close pop-up"
+   >
+     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+     </svg>
+   </button>
  </div>
 
  {/* Scrollable content */}
@@ -3462,36 +3493,36 @@ export default function ResourcePage() {
  </div>
 
  {/* Sticky footer: error + actions */}
- <div className="px-4 pb-4 pt-3 space-y-3 shrink-0 border-t border-gray-200 dark:border-slate-700/50">
- {/* Error */}
- {listRelateError && (
- <div className="text-red-400 text-sm space-y-1">
- <p>{listRelateError.message}</p>
- {listRelateError.details?.length > 0 && (
- <ul className="list-disc list-inside space-y-0.5 text-red-300">
- {listRelateError.details.map((d, i) => (
- <li key={i}>{d.path ? `${d.path}: ${d.message}` : d.field ? `${d.field}: ${d.message}` : d.message}</li>
- ))}
- </ul>
- )}
- </div>
- )}
- {/* Actions */}
- <div className="flex items-center gap-2">
- <button
- onClick={handleListRelateSubmit}
- disabled={listRelating || !listRelateRelation || !listRelateSelectedList}
- className="px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white"
- >
- {listRelating ? 'Saving…' : 'Save relation'}
- </button>
- <button
- onClick={() => setListRelateState(null)}
- className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300"
- >
- Cancel
- </button>
- </div>
+ <div className="flex flex-col gap-2 px-4 py-3 border-t border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex-shrink-0">
+   {listRelateError && (
+     <div className="text-red-400 text-sm space-y-1">
+       <p>{listRelateError.message}</p>
+       {listRelateError.details?.length > 0 && (
+         <ul className="list-disc list-inside space-y-0.5 text-red-300 text-xs">
+           {listRelateError.details.map((d, i) => (
+             <li key={i}>{d.path ? `${d.path}: ${d.message}` : d.field ? `${d.field}: ${d.message}` : d.message}</li>
+           ))}
+         </ul>
+       )}
+     </div>
+   )}
+   <div className="flex items-center gap-2">
+     <button
+       type="button"
+       onClick={handleListRelateSubmit}
+       disabled={listRelating || !listRelateRelation || !listRelateSelectedList}
+       className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white transition-colors"
+     >
+       {listRelating ? 'Saving…' : 'Save relation'}
+     </button>
+     <button
+       type="button"
+       onClick={() => setListRelateState(null)}
+       className="px-3 py-1.5 text-xs border border-gray-200 dark:border-slate-600 text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300 hover:border-gray-300 dark:hover:border-slate-500 transition-colors"
+     >
+       Cancel
+     </button>
+   </div>
  </div>
  </div>
  </div>
@@ -3505,10 +3536,12 @@ export default function ResourcePage() {
  error={error}
  onRefresh={refresh}
  onRowClick={navItem?.itemPathTemplate ? handleRowClick : undefined}
+ onPopupStateChange={setIsGridPopupOpen}
  hasValidityDates={navItem?.hasValidityDates && isFieldChecked('_validFromDateTime', fieldSelectorState) && isFieldChecked('_validUntilDateTime', fieldSelectorState)}
  onRowDelete={canDeleteItem ? handleDeleteRow : undefined}
  onRowActivate={canActivate ? handleActivateRow : undefined}
  onRowDeactivate={canDeactivate ? handleDeactivateRow : undefined}
+ popupRowActions={popupRowActions}
  sortOrder={sortOrder}
  onSetSortColumn={navItem?.hasFilterOrder ? handleSetSortColumn : undefined}
  traversals={navItem?.children ?? []}
@@ -3851,7 +3884,20 @@ export default function ResourcePage() {
  </div>
  )}
  </div>
- <Outlet />
+ <Outlet context={{
+  popupDepth: isGridPopupOpen ? 1 : 0,
+  onFetchRelatedRecord: handleFetchRelatedRecord,
+  renderViewPopup: renderRelatedViewPopup({
+    onFetchTraversal: handleFetchTraversal,
+    onTraversalPost: handleTraversalPost,
+    onTraversalDeleteAll: handleTraversalDeleteAll,
+    onTraversalPatchAll: handleTraversalPatchAll,
+    onFetchRelatedRecord: handleFetchRelatedRecord,
+    onResolveTraversalField: handleResolveTraversalField,
+    onResolveFieldWithTemplate: handleResolveFieldWithTemplate,
+    popupRowActions,
+  }),
+}} />
  </>
  )
 }

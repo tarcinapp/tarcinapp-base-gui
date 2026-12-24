@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import ConfirmDialog from './ConfirmDialog'
 import { VisibilityBadge } from './Badges'
 import ItemEditModal from './ItemEditModal'
+import { useRecordPopupTitle } from './popupTitle'
 import { useApiClient } from '../../services/apiClient'
 import { isResolvableValue, parseTappUri } from '../../utils/oasParser'
 import { TappRefCell, TappRefChips, RelatedIdChip, ChipFieldsList, SAME_KIND_REF_FIELDS, getTappRefUris, getRelatedIdMetadata, loadRefObjects, collectChipFields, computeRowStatus, STATUS_SHADOW_COLOR } from './RecordRefChip'
@@ -125,7 +126,7 @@ function UserAvatarStack({ userIds, size = 26, overlap = 10 }) {
     <span style={{ display: 'inline-flex', alignItems: 'center', position: 'relative', height: size }}>
       {shown.map((uid, i) => (
         <span
-          key={uid}
+          key={`${uid}-${i}`}
           onMouseEnter={() => setHoveredIdx(i)}
           onMouseLeave={() => setHoveredIdx(null)}
           style={{
@@ -1497,8 +1498,7 @@ function ExpandedRowPanel({
  // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [selectedTraversal?.subResource])
 
- const popupKind = displayRecord?._kind ?? itemKind
- const popupName = typeof displayRecord?._name === 'string' && displayRecord._name.trim() !== '' ? displayRecord._name : null
+ const { kind: popupKind, name: popupName } = useRecordPopupTitle({ record: displayRecord, fallbackRecord: row, itemKind, onFetchRelation, enabled: !!isPopup })
 
  return (
  <>
@@ -1507,59 +1507,77 @@ function ExpandedRowPanel({
  className={isPopup
  ? 'fixed bottom-0 flex flex-col bg-white dark:bg-slate-950 border border-b-0 border-gray-200 dark:border-slate-700 shadow-2xl'
  : 'bg-white dark:bg-slate-950/60 border-t border-gray-100 dark:border-slate-700/40'}
- // Each nested pop-up sits further in from the edges than the one behind it, so the one behind keeps its title visible
- // (the left/right inset stops growing from the third pop-up on).
- style={isPopup ? { top: 32 + 64 * popupDepth, left: 32 + 32 * Math.min(popupDepth, 2), right: 32 + 32 * Math.min(popupDepth, 2), zIndex: 41 + 2 * popupDepth } : undefined}
+ // Asymptotic exponential-decay inset: each nested pop-up steps further in, with diminishing increments approaching 0.
+ style={isPopup ? (() => {
+   const top = Math.round(32 + 192 * (1 - 0.65 ** popupDepth))
+   const side = Math.round(32 + 96 * (1 - 0.6 ** popupDepth))
+   return { top, left: side, right: side, zIndex: 41 + 2 * popupDepth }
+ })() : undefined}
  role={isPopup ? 'dialog' : undefined}
  aria-modal={isPopup ? true : undefined}
  >
- {isPopup && (popupKind || popupName) && (
- <div className="flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
- {popupKind && <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">{popupKind}</div>}
- {popupName && <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate" title={popupName}>{popupName}</div>}
- </div>
+ {isPopup && (
+   <div className="flex items-start justify-between gap-2 flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
+     {(popupKind || popupName) && (
+       <div className="min-w-0">
+         {popupKind && <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">{popupKind}</div>}
+         {popupName && <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate" title={popupName}>{popupName}</div>}
+       </div>
+     )}
+     <button
+       type="button"
+       onClick={onTogglePopup}
+       className="ml-auto flex-shrink-0 flex items-center justify-center w-8 h-8 -mt-1 -mr-1.5 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+       title="Close pop-up"
+       aria-label="Close pop-up"
+     >
+       <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+         <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+       </svg>
+     </button>
+   </div>
  )}
  {/* Tab bar */}
  <div className="flex items-stretch border-b border-gray-200 dark:border-slate-800 flex-shrink-0">
- {/* Tabs */}
- <div className="flex items-stretch overflow-x-auto min-w-0">
- <button
- onClick={() => onSelectTraversal(null)}
- className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
- !selectedTraversal
- ? 'border-blue-500 text-blue-600 dark:text-blue-300'
- : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
- }`}
- >
- Record
- </button>
- {allTraversals.map((t) => (
- <button
- key={t.subResource}
- onClick={() => onSelectTraversal(t)}
- className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
- selectedTraversal?.subResource === t.subResource
- ? 'border-blue-500 text-blue-600 dark:text-blue-300'
- : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
- }`}
- >
- {t.label}
- </button>
- ))}
- </div>
- <button
- type="button"
- onClick={onTogglePopup}
- className="ml-auto flex-shrink-0 flex items-center justify-center w-9 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
- title={isPopup ? 'Close pop-up' : 'Expand to pop-up'}
- aria-label={isPopup ? 'Close pop-up' : 'Expand to pop-up'}
- >
- <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
- {isPopup
- ? <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
- : <path strokeLinecap="round" strokeLinejoin="round" d="M7 8V5a2 2 0 012-2h10a2 2 0 012 2v9a2 2 0 01-2 2h-1M5 8h11a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2zM3 12.5h15" />}
- </svg>
- </button>
+   {/* Tabs */}
+   <div className="flex items-stretch overflow-x-auto min-w-0">
+     <button
+       onClick={() => onSelectTraversal(null)}
+       className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
+         !selectedTraversal
+           ? 'border-blue-500 text-blue-600 dark:text-blue-300'
+           : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
+       }`}
+     >
+       Record
+     </button>
+     {allTraversals.map((t) => (
+       <button
+         key={t.subResource}
+         onClick={() => onSelectTraversal(t)}
+         className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
+           selectedTraversal?.subResource === t.subResource
+             ? 'border-blue-500 text-blue-600 dark:text-blue-300'
+             : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-600'
+         }`}
+       >
+         {t.label}
+       </button>
+     ))}
+   </div>
+   {!isPopup && (
+     <button
+       type="button"
+       onClick={onTogglePopup}
+       className="ml-auto flex-shrink-0 flex items-center justify-center w-9 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+       title="Expand to pop-up"
+       aria-label="Expand to pop-up"
+     >
+       <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+         <path strokeLinecap="round" strokeLinejoin="round" d="M7 8V5a2 2 0 012-2h10a2 2 0 012 2v9a2 2 0 01-2 2h-1M5 8h11a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2zM3 12.5h15" />
+       </svg>
+     </button>
+   )}
  </div>
 
  {/* Search & view options toolbar — always visible for real (non-synthetic) traversals */}
@@ -2552,11 +2570,21 @@ function fmt(dateStr) {
  })
 }
 
+// Builds the `renderViewPopup(record, depth, onClose)` that lets an edit pop-up stack a view pop-up on top of itself.
+function renderRelatedViewPopup(gridProps) {
+  if (!gridProps.onFetchRelatedRecord) return undefined
+  return (record, depth, onClose) => (
+    <RelatedItemPopup item={record} traversal={null} depth={depth} onClose={onClose} gridProps={gridProps} />
+  )
+}
+
 // Pop-up for a related item opened from a traversal card: the item gets its own tabs (record + its related
 // resources), loaded on demand, exactly as if it were expanded from its own resource table.
 function RelatedItemPopup({ item, traversal, depth, onClose, gridProps }) {
-  const { onFetchRelatedRecord } = gridProps
+  const { onFetchRelatedRecord, popupRowActions } = gridProps
+  const api = useApiClient()
   const [loaded, setLoaded] = useState(null) // { record, navItem } once fetched
+  const [editing, setEditing] = useState(false) // edit pop-up stacked on top of this view pop-up
   const id = item._id ?? item.id
   const subResource = traversal?.subResource
 
@@ -2579,7 +2607,14 @@ function RelatedItemPopup({ item, traversal, depth, onClose, gridProps }) {
   const itemTemplate = navItem?.itemPathTemplate ?? item._resolveItemPathTemplate ?? null
   const { onResolveFieldWithTemplate } = gridProps
 
+  const canDelete = !!(navItem?.itemPathTemplate && navItem?.itemMethods?.includes('delete') && popupRowActions?.onRowDelete)
+  const canActivate = !!(navItem?.itemSchemaProps?.['_validFromDateTime'] && navItem?.itemPathTemplate && navItem?.itemMethods?.includes('patch') && popupRowActions?.onRowActivate)
+  const canDeactivate = !!(navItem?.itemSchemaProps?.['_validUntilDateTime'] && navItem?.itemPathTemplate && navItem?.itemMethods?.includes('patch') && popupRowActions?.onRowDeactivate)
+  const canEdit = !!navItem?.itemPathTemplate
+  const refreshLoaded = () => { onFetchRelatedRecord(id, subResource).then((result) => { if (result?.record) setLoaded(result) }).catch(() => {}) }
+
   return createPortal(
+    <>
     <DataGrid
       {...gridProps}
       popupOnly
@@ -2589,14 +2624,40 @@ function RelatedItemPopup({ item, traversal, depth, onClose, gridProps }) {
       data={data}
       traversals={navItem?.children ?? []}
       itemKind={navItem?.kind ?? traversal?.kind ?? null}
+      onRowClick={canEdit ? () => setEditing(true) : undefined}
+      onRowDelete={canDelete ? async (row) => { await popupRowActions.onRowDelete(row, navItem); onClose() } : undefined}
+      onRowActivate={canActivate ? async (row) => {
+        await popupRowActions.onRowActivate(row, navItem)
+        onFetchRelatedRecord(id, subResource).then((result) => { if (result?.record) setLoaded(result) }).catch(() => {})
+      } : undefined}
+      onRowDeactivate={canDeactivate ? async (row) => {
+        await popupRowActions.onRowDeactivate(row, navItem)
+        onFetchRelatedRecord(id, subResource).then((result) => { if (result?.record) setLoaded(result) }).catch(() => {})
+      } : undefined}
       onResolveField={itemTemplate && onResolveFieldWithTemplate ? (fieldKey, rows) => onResolveFieldWithTemplate(fieldKey, rows, itemTemplate) : undefined}
-    />,
+    />
+    {editing && navItem && (
+      <ItemEditModal
+        navItem={navItem}
+        initialRecord={record}
+        api={api}
+        onClose={() => setEditing(false)}
+        onSaved={refreshLoaded}
+        popupDepth={depth + 1}
+        onFetchRelatedRecord={onFetchRelatedRecord}
+        onResolveField={itemTemplate && onResolveFieldWithTemplate ? (fieldKey, rows) => onResolveFieldWithTemplate(fieldKey, rows, itemTemplate) : undefined}
+        renderViewPopup={renderRelatedViewPopup(gridProps)}
+      />
+    )}
+    </>,
     document.body
   )
 }
 
-export default function DataGrid({ columns, data, loading, error, onRefresh, onRowClick, hasValidityDates, onRowDelete, onRowActivate, onRowDeactivate, sortOrder, onSetSortColumn, traversals, onFetchItem, onFetchTraversal, onTraversalPost, onTraversalOpenCreate, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onTraversalRelateToList, onResolveField, onResolveTraversalField, onResolveFieldWithTemplate, onColumnDeselectField, onColumnHideField, onColumnApplyFilter, selectedRowIds = null, onToggleRowSelect, onToggleAllRowsSelect, externalRefreshKey = 0, relateTraversalIds = null, itemKind = null, popupOnly = false, onPopupClose, popupDepth = 0 }) {
- const [copiedId, setCopiedId] = useState(null)
+export { renderRelatedViewPopup }
+
+export default function DataGrid({ columns, data, loading, error, onRefresh, onRowClick, hasValidityDates, onRowDelete, onRowActivate, onRowDeactivate, popupRowActions = null, sortOrder, onSetSortColumn, traversals, onFetchItem, onFetchTraversal, onTraversalPost, onTraversalOpenCreate, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onTraversalRelateToList, onResolveField, onResolveTraversalField, onResolveFieldWithTemplate, onColumnDeselectField, onColumnHideField, onColumnApplyFilter, selectedRowIds = null, onToggleRowSelect, onToggleAllRowsSelect, externalRefreshKey = 0, relateTraversalIds = null, itemKind = null, popupOnly = false, onPopupClose, popupDepth = 0, onPopupStateChange }) {
+  const [copiedId, setCopiedId] = useState(null)
  const resetCopyTimerRef = useRef(null)
  const [tooltip, setTooltip] = useState(null)
  const [hoveredRow, setHoveredRow] = useState(null)
@@ -2806,6 +2867,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  const [traversalVisibleFields, setTraversalVisibleFields] = useState(null) // null = all, or Set<string>
  const [fieldDisplayOrder, setFieldDisplayOrder] = useState(null) // null = not yet seeded, or string[]
  const api = useApiClient()
+ const popupGridProps = { onFetchTraversal, onTraversalPost, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onResolveTraversalField, onResolveFieldWithTemplate, popupRowActions }
  const hasTraversals = traversals?.length > 0
  const expandedRow = data?.find((r, i) => (r._id ?? i) === expandedRowId) ?? null
  const visibleSelectableIds = data
@@ -2827,6 +2889,10 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  setFieldDisplayOrder(null)
  setPanelPopupOpen(popupOnly)
  }, [expandedRowId])
+
+ useEffect(() => {
+   onPopupStateChange?.(panelPopupOpen || popupOnly)
+ }, [panelPopupOpen, popupOnly, onPopupStateChange])
 
  // Fetch the full record (no fieldset) when a row is expanded
  useEffect(() => {
@@ -3001,7 +3067,7 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  onTogglePopup={() => (popupOnly ? onPopupClose?.() : setPanelPopupOpen((v) => !v))}
  popupDepth={popupDepth}
  renderItemPopup={onFetchRelatedRecord ? (item, traversal, onClose) => (
- <RelatedItemPopup item={item} traversal={traversal} depth={panelPopupOpen ? popupDepth + 1 : popupDepth} onClose={onClose} gridProps={{ onFetchTraversal, onTraversalPost, onTraversalDeleteAll, onTraversalPatchAll, onFetchRelatedRecord, onResolveTraversalField, onResolveFieldWithTemplate }} />
+   <RelatedItemPopup item={item} traversal={traversal} depth={panelPopupOpen ? popupDepth + 1 : popupDepth} onClose={onClose} gridProps={popupGridProps} />
  ) : undefined}
  row={row}
  itemKind={itemKind}
@@ -3706,70 +3772,81 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
 
  {/* Related record modal – opens from _entityId/_listId cell clicks or traversal card edit buttons */}
  {relatedRecordModal && (
- relatedRecordModal.navItem && !relatedRecordModal.loading && relatedRecordModal.record ? (
- <ItemEditModal
- navItem={relatedRecordModal.navItem}
- initialRecord={relatedRecordModal.record}
- api={api}
- onClose={() => setRelatedRecordModal(null)}
- onSaved={() => { setTraversalRefreshKey((k) => k + 1) }}
- />
- ) : (
- <div className="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true">
- <div
- className="absolute inset-0 bg-black/60 backdrop-blur-sm"
- onClick={() => setRelatedRecordModal(null)}
- />
- <div className="relative z-10 w-full max-w-2xl mx-4 border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
- <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex-shrink-0">
- <div>
- {relatedRecordModal.record && (
- <>
- <h3 className="text-sm font-semibold text-gray-900 dark:text-slate-100">
- {relatedRecordModal.record._name ?? relatedRecordModal.record._kind ?? 'Record'}
- </h3>
- {relatedRecordModal.record._kind && relatedRecordModal.record._name && (
- <span className="text-[11px] text-violet-400 font-mono">{relatedRecordModal.record._kind}</span>
- )}
- </>
- )}
- {!relatedRecordModal.record && !relatedRecordModal.loading && (
- <h3 className="text-sm font-semibold text-gray-900 dark:text-slate-100">Related Record</h3>
- )}
- {relatedRecordModal.loading && (
- <h3 className="text-sm font-semibold text-gray-400 dark:text-slate-400">Loading…</h3>
- )}
- </div>
- <button
- onClick={() => setRelatedRecordModal(null)}
- className="p-1 text-gray-400 dark:text-slate-500 hover:text-gray-700 dark:hover:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
- aria-label="Close"
- >
- <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
- </svg>
- </button>
- </div>
- <div className="overflow-y-auto flex-1">
- {relatedRecordModal.loading && (
- <div className="flex items-center justify-center py-12 gap-2">
- <svg className="animate-spin w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24">
- <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
- <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
- </svg>
- <span className="text-gray-400 dark:text-slate-400 text-sm">Fetching record…</span>
- </div>
- )}
- {relatedRecordModal.error && (
- <div className="p-4 text-rose-500 dark:text-rose-400 text-sm">{relatedRecordModal.error}</div>
- )}
- {relatedRecordModal.record && (
- <ManagedFieldsPanel row={relatedRecordModal.record} />
- )}
- </div>
- </div>
- </div>
- )
+   relatedRecordModal.navItem && !relatedRecordModal.loading && relatedRecordModal.record ? (
+     <ItemEditModal
+       navItem={relatedRecordModal.navItem}
+       initialRecord={relatedRecordModal.record}
+       api={api}
+       onClose={() => setRelatedRecordModal(null)}
+       onSaved={() => { setTraversalRefreshKey((k) => k + 1) }}
+       popupDepth={panelPopupOpen ? popupDepth + 1 : popupDepth}
+       onFetchRelatedRecord={onFetchRelatedRecord}
+       onResolveField={onResolveField}
+       renderViewPopup={renderRelatedViewPopup(popupGridProps)}
+     />
+   ) : (() => {
+     const editPopupDepth = panelPopupOpen ? popupDepth + 1 : popupDepth
+     const popupKind = relatedRecordModal.record?._kind ?? 'Record'
+     const popupName = (typeof relatedRecordModal.record?._name === 'string' && relatedRecordModal.record._name.trim() !== '' ? relatedRecordModal.record._name.trim() : null)
+       ?? (relatedRecordModal.record?._id ?? relatedRecordModal.record?.id ?? (relatedRecordModal.loading ? 'Loading…' : 'Related Record'))
+     return (
+       <>
+         <div
+           className="fixed inset-0 bg-black/40"
+           style={{ zIndex: 40 + 2 * editPopupDepth }}
+           onClick={() => setRelatedRecordModal(null)}
+           aria-hidden="true"
+         />
+         <div
+           className="fixed bottom-0 flex flex-col bg-white dark:bg-slate-950 border border-b-0 border-gray-200 dark:border-slate-700 shadow-2xl"
+           style={(() => {
+             const top = Math.round(32 + 192 * (1 - 0.65 ** editPopupDepth))
+             const side = Math.round(32 + 96 * (1 - 0.6 ** editPopupDepth))
+             return { top, left: side, right: side, zIndex: 41 + 2 * editPopupDepth }
+           })()}
+           role="dialog"
+           aria-modal={true}
+         >
+           <div className="flex items-start justify-between gap-2 flex-shrink-0 px-4 pt-3 pb-1 min-w-0">
+             <div className="min-w-0">
+               {relatedRecordModal.record?._kind && (
+                 <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 truncate">{popupKind}</div>
+               )}
+               <div className="text-base font-semibold text-gray-900 dark:text-slate-100 truncate" title={popupName}>{popupName}</div>
+             </div>
+             <button
+               type="button"
+               onClick={() => setRelatedRecordModal(null)}
+               className="ml-auto flex-shrink-0 flex items-center justify-center w-8 h-8 -mt-1 -mr-1.5 text-gray-400 dark:text-slate-500 hover:text-gray-800 dark:hover:text-slate-200 transition-colors"
+               title="Close pop-up"
+               aria-label="Close pop-up"
+             >
+               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+               </svg>
+             </button>
+           </div>
+           <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 dark:bg-slate-900/60 p-4">
+             {relatedRecordModal.loading && (
+               <div className="flex items-center justify-center py-12 gap-2">
+                 <svg className="animate-spin w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24">
+                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                 </svg>
+                 <span className="text-gray-400 dark:text-slate-400 text-sm">Fetching record…</span>
+               </div>
+             )}
+             {relatedRecordModal.error && (
+               <div className="p-4 text-rose-500 dark:text-rose-400 text-sm">{relatedRecordModal.error}</div>
+             )}
+             {relatedRecordModal.record && (
+               <ManagedFieldsPanel row={relatedRecordModal.record} />
+             )}
+           </div>
+         </div>
+       </>
+     )
+   })()
  )}
  </div>
  </div>

@@ -420,3 +420,17 @@ export function TappRefCell({ row, fieldKey, uris, cache, onResolveField, fallba
 
   return <TappRefChips uris={uris} resolvedObjects={objects} fallbackKind={fallbackKind} onViewRecord={onViewRecord} compact fieldKeys={fieldKeys} />
 }
+
+/**
+ * Chip(s) for a field whose value references other records (`_entityId` / `_listId`, or tapp:// URIs);
+ * `fallback` for any other field. Clicking a chip calls `onViewRecord`.
+ */
+export function RefValueChips({ fieldKey, value, record, onViewRecord, fallback = null }) {
+  if (fieldKey === '_entityId' || fieldKey === '_listId') {
+    return typeof value === 'string' && value
+      ? <RelatedIdChip fieldKey={fieldKey} record={record} onViewRecord={onViewRecord} />
+      : fallback
+  }
+  const uris = getTappRefUris(value)
+  return uris ? <TappRefChips uris={uris} onViewRecord={onViewRecord} /> : fallback
+}

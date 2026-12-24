@@ -8,7 +8,7 @@ export default function Toast({ message, onClose, type = 'error' }) {
  }
 
  return (
- <div className="fixed right-4 top-4 z-50 max-w-md">
+ <div className="fixed right-4 top-4 z-[300] max-w-md">
  <div
  role="alert"
  className={`flex items-start gap-3 border px-3 py-2 shadow-xl backdrop-blur ${stylesByType[type] ?? stylesByType.error}`}
