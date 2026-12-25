@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { JsonEditor } from 'json-edit-react'
+import { r18jvTheme } from '@json-edit-react/themes'
 import { useNavigate, useParams, useOutletContext } from 'react-router-dom'
 import { useApp } from '../../context/AppContext'
 import { parseOasSpec } from '../../utils/oasParser'
@@ -313,6 +315,24 @@ function FieldEditor({ currentValue, schema, onCommit, onCancel }) {
  )
  }
 
+ // Object
+ if (actualType === 'object' || (typeof currentValue === 'object' && currentValue !== null && !Array.isArray(currentValue))) {
+ return (
+ <div className="mt-1">
+ <JsonEditor
+ data={localVal ?? {}}
+ setData={setLocalVal}
+ theme={r18jvTheme}
+ sortKeys
+ baseFontSize="14px"
+ minWidth="100%"
+ maxWidth="100%"
+ />
+ <EditorActions onCommit={() => onCommit(localVal)} onCancel={onCancel} />
+ </div>
+ )
+ }
+
  // String / default
  return (
  <div>
@@ -358,7 +378,7 @@ function AddFieldRow({ onAdd }) {
  const [boolVal, setBoolVal] = useState(true)
  const [arrayItems, setArrayItems] = useState([])
  const [arrayInput, setArrayInput] = useState('')
- const [objectVal, setObjectVal] = useState('{}')
+ const [objectVal, setObjectVal] = useState({})
 
  function reset() {
  setFieldName('')
@@ -368,7 +388,7 @@ function AddFieldRow({ onAdd }) {
  setBoolVal(true)
  setArrayItems([])
  setArrayInput('')
- setObjectVal('{}')
+ setObjectVal({})
  }
 
  function getValue() {
@@ -376,7 +396,7 @@ function AddFieldRow({ onAdd }) {
  case 'number': return numberVal === '' ? 0 : Number(numberVal)
  case 'boolean': return boolVal
  case 'array': return arrayItems
- case 'object': try { return JSON.parse(objectVal) } catch { return objectVal }
+ case 'object': return objectVal
  case 'null': return null
  default: return stringVal
  }
@@ -412,7 +432,7 @@ function AddFieldRow({ onAdd }) {
  }
 
  return (
- <div className="bg-gray-50 dark:bg-slate-800/40 border border-dashed border-gray-200 dark:border-slate-600 p-3 space-y-2.5">
+ <div className="w-full lg:w-3/4 2xl:w-1/2 bg-gray-50 dark:bg-slate-800/40 border border-dashed border-gray-200 dark:border-slate-600 p-3 space-y-2.5">
  <div>
  <p className="text-[10px] text-gray-400 dark:text-slate-500 uppercase tracking-wide mb-1">Field name</p>
  <input
@@ -526,11 +546,14 @@ function AddFieldRow({ onAdd }) {
  {fieldType === 'object' && (
  <div>
  <p className="text-[10px] text-gray-400 dark:text-slate-500 uppercase tracking-wide mb-1">Value (JSON)</p>
- <textarea
- value={objectVal}
- onChange={(e) => setObjectVal(e.target.value)}
- rows={3}
- className="w-full bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 px-2 py-1.5 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+ <JsonEditor
+ data={objectVal}
+ setData={setObjectVal}
+ theme={r18jvTheme}
+ sortKeys
+ baseFontSize="14px"
+ minWidth="100%"
+ maxWidth="100%"
  />
  </div>
  )}
@@ -559,13 +582,16 @@ function AddFieldRow({ onAdd }) {
  )
 }
 
+// Fields that can never be edited.
+const READ_ONLY_FIELDS = new Set(['_id', '_relationMetadata', '_fromMetadata', '_toMetadata'])
+
 function EditableFieldRow({
   fieldKey,
   displayValue,
   schema,
   isEditing,
   isPending,
-  canEdit,
+  canEdit: canEditProp,
   isLongString,
   record,
   onViewRecord,
@@ -574,11 +600,14 @@ function EditableFieldRow({
   onCancel,
   onRevert,
 }) {
+  const [objectExpanded, setObjectExpanded] = useState(false)
+  const canEdit = canEditProp && !READ_ONLY_FIELDS.has(fieldKey)
+  const isObjectView = typeof displayValue === 'object' && displayValue !== null && !Array.isArray(displayValue)
   const detectedType = detectFieldType(fieldKey, displayValue, schema)
 
   if (isEditing) {
     return (
-      <div className="bg-gray-50 dark:bg-slate-800/40 border border-gray-200 dark:border-slate-700/60 p-2.5 my-1">
+      <div className="w-full lg:w-3/4 2xl:w-1/2 bg-gray-50 dark:bg-slate-800/40 border border-gray-200 dark:border-slate-700/60 p-2.5 my-1">
         <div className="flex items-center gap-2 mb-1">
           <span className={`flex-shrink-0 ${TYPE_COLOR[detectedType] ?? 'text-gray-400 dark:text-slate-500'}`}>
             <TypeIcon type={detectedType} />
@@ -606,12 +635,23 @@ function EditableFieldRow({
             {fieldKey}
           </span>
         </span>
-        <span className="min-w-0 flex-1 flex items-center justify-between gap-2">
+        <span className="min-w-0 flex-1 flex items-center gap-2">
           <span className="min-w-0 flex items-center gap-1.5">
             {isPending && (
               <span className="w-1.5 h-1.5 bg-amber-400 shrink-0" title="Unsaved change" />
             )}
-            {isLongString ? (
+            {isObjectView ? (
+              <button
+                type="button"
+                onClick={() => setObjectExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 text-emerald-400 text-[11px] font-mono hover:text-emerald-300 transition-colors"
+              >
+                <span>{'{…}'}</span>
+                <svg className={`w-2.5 h-2.5 transition-transform ${objectExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+            ) : isLongString ? (
               <span className="text-gray-400 dark:text-slate-500 italic text-[11px]">↓ long text</span>
             ) : (
               <RefValueChips
@@ -661,6 +701,11 @@ function EditableFieldRow({
           </div>
         </span>
       </div>
+      {isObjectView && objectExpanded && (
+        <pre className="ml-6 mt-1 text-xs font-mono text-gray-700 dark:text-slate-300 bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-2 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
+          {JSON.stringify(displayValue, null, 2)}
+        </pre>
+      )}
     </div>
   )
 }
@@ -682,7 +727,7 @@ function LongTextRow({
 
   if (isEditing) {
     return (
-      <div className="bg-gray-50 dark:bg-slate-800/40 border border-gray-200 dark:border-slate-700/60 p-2.5">
+      <div className="w-full lg:w-3/4 2xl:w-1/2 bg-gray-50 dark:bg-slate-800/40 border border-gray-200 dark:border-slate-700/60 p-2.5">
         <p className="text-[11px] font-mono text-gray-500 dark:text-slate-400 mb-1">{fieldKey}</p>
         <FieldEditor currentValue={value} schema={schema} onCommit={onCommit} onCancel={onCancel} />
       </div>
@@ -775,6 +820,9 @@ export default function ItemPage() {
  const [tab, setTab] = useState('fields')
  const [managedFieldsOpen, setManagedFieldsOpen] = useState(false)
  const [bodyText, setBodyText] = useState('{}')
+ const [jsonData, setJsonData] = useState({})
+ const [jsonEditorEnabled, setJsonEditorEnabled] = useState(true)
+ const [jsonCopied, setJsonCopied] = useState(false)
  const [actionError, setActionError] = useState(null)
  const [actionSuccess, setActionSuccess] = useState(null)
  const [acting, setActing] = useState(false)
@@ -796,6 +844,7 @@ export default function ItemPage() {
  useEffect(() => {
  if (data[0]) {
  setBodyText(JSON.stringify(data[0], null, 2))
+ setJsonData(data[0])
  setPendingEdits({})
  setEditingField(null)
  }
@@ -813,6 +862,32 @@ export default function ItemPage() {
  return () => window.clearTimeout(timeoutId)
  }, [toastSuccess])
 
+ async function copyJson() {
+  try {
+   await navigator.clipboard.writeText(jsonEditorEnabled ? JSON.stringify(jsonData, null, 2) : bodyText)
+   setJsonCopied(true)
+   setTimeout(() => setJsonCopied(false), 1800)
+  } catch {
+   // clipboard permission can be denied
+  }
+ }
+
+ function toggleJsonEditor() {
+  if (jsonEditorEnabled) {
+   setBodyText(JSON.stringify(jsonData, null, 2))
+   setActionError(null)
+   setJsonEditorEnabled(false)
+   return
+  }
+  try {
+   setJsonData(JSON.parse(bodyText || '{}'))
+   setActionError(null)
+   setJsonEditorEnabled(true)
+  } catch (err) {
+   setActionError(`Invalid JSON: ${err.message}`)
+  }
+ }
+
  function close() {
  navigate(`/r/${tagSlug}`)
  }
@@ -827,7 +902,7 @@ export default function ItemPage() {
  close()
  return
  }
- const payload = JSON.parse(bodyText || '{}')
+ const payload = jsonEditorEnabled ? jsonData : JSON.parse(bodyText || '{}')
  if (type === 'patch') {
  await api.patch(itemPath, payload)
  setActionSuccess('PATCH successful')
@@ -1150,15 +1225,60 @@ export default function ItemPage() {
 
 {tab === 'edit' && (
 <div className="space-y-2">
- <p className="text-xs text-gray-500 dark:text-slate-400">Request body (JSON)</p>
- <textarea
-   value={bodyText}
-   onChange={(e) => setBodyText(e.target.value)}
-   rows={12}
-   className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-3 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-   placeholder={'{\n"_name":"Updated name"\n}'}
-   spellCheck={false}
- />
+ <div className="flex items-center justify-between gap-2">
+   <p className="text-xs text-gray-500 dark:text-slate-400">Request body (JSON)</p>
+   <div className="flex items-stretch gap-2">
+   <button
+     type="button"
+     onClick={toggleJsonEditor}
+     className="px-2.5 py-1 text-xs border border-gray-200 dark:border-slate-600 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:border-gray-300 dark:hover:border-slate-500 transition-colors"
+     title={jsonEditorEnabled ? 'Switch to plain text (paste a whole JSON body)' : 'Switch back to the visual JSON editor'}
+   >
+     {jsonEditorEnabled ? 'Disable editor (plain text)' : 'Enable editor'}
+   </button>
+   <button
+     type="button"
+     onClick={copyJson}
+     className={`flex items-center justify-center w-7 border transition-colors ${
+       jsonCopied
+         ? 'border-emerald-500 dark:border-emerald-600 bg-emerald-50 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-300'
+         : 'border-gray-200 dark:border-slate-700 text-gray-400 dark:text-slate-400 hover:text-gray-600 dark:hover:text-slate-200 hover:border-gray-300 dark:hover:border-slate-500'
+     }`}
+     title={jsonCopied ? 'Copied' : 'Copy JSON'}
+     aria-label="Copy JSON"
+   >
+     {jsonCopied ? (
+       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
+         <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+       </svg>
+     ) : (
+       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+         <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+       </svg>
+     )}
+   </button>
+   </div>
+ </div>
+ {jsonEditorEnabled ? (
+   <JsonEditor
+     data={jsonData}
+     setData={setJsonData}
+     theme={r18jvTheme}
+     sortKeys
+     baseFontSize="14px"
+     minWidth="100%"
+     maxWidth="100%"
+   />
+ ) : (
+   <textarea
+     value={bodyText}
+     onChange={(e) => setBodyText(e.target.value)}
+     rows={12}
+     className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-3 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+     placeholder={'{\n"_name":"Updated name"\n}'}
+     spellCheck={false}
+   />
+ )}
 </div>
 )}
 </div>
