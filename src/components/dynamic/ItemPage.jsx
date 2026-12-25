@@ -9,6 +9,7 @@ import { useResourceList } from '../../hooks/useResourceList'
 import Toast from '../ui/Toast'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { RefValueChips } from '../ui/RecordRefChip'
+import { isExpandableJson, JsonToggle, JsonChildren } from '../ui/JsonTree'
 import { useRecordPopupTitle } from '../ui/popupTitle'
 
 const MANAGED_FIELDS_META = {
@@ -602,7 +603,7 @@ function EditableFieldRow({
 }) {
   const [objectExpanded, setObjectExpanded] = useState(false)
   const canEdit = canEditProp && !READ_ONLY_FIELDS.has(fieldKey)
-  const isObjectView = typeof displayValue === 'object' && displayValue !== null && !Array.isArray(displayValue)
+  const isObjectView = isExpandableJson(displayValue)
   const detectedType = detectFieldType(fieldKey, displayValue, schema)
 
   if (isEditing) {
@@ -641,16 +642,7 @@ function EditableFieldRow({
               <span className="w-1.5 h-1.5 bg-amber-400 shrink-0" title="Unsaved change" />
             )}
             {isObjectView ? (
-              <button
-                type="button"
-                onClick={() => setObjectExpanded((v) => !v)}
-                className="inline-flex items-center gap-1 text-emerald-400 text-[11px] font-mono hover:text-emerald-300 transition-colors"
-              >
-                <span>{'{…}'}</span>
-                <svg className={`w-2.5 h-2.5 transition-transform ${objectExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
+              <JsonToggle value={displayValue} expanded={objectExpanded} onClick={() => setObjectExpanded((v) => !v)} />
             ) : isLongString ? (
               <span className="text-gray-400 dark:text-slate-500 italic text-[11px]">↓ long text</span>
             ) : (
@@ -701,11 +693,7 @@ function EditableFieldRow({
           </div>
         </span>
       </div>
-      {isObjectView && objectExpanded && (
-        <pre className="ml-6 mt-1 text-xs font-mono text-gray-700 dark:text-slate-300 bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-2 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
-          {JSON.stringify(displayValue, null, 2)}
-        </pre>
-      )}
+      {isObjectView && objectExpanded && <JsonChildren value={displayValue} TypeIcon={TypeIcon} typeColor={TYPE_COLOR} />}
     </div>
   )
 }

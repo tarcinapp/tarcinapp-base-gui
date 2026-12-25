@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import ConfirmDialog from './ConfirmDialog'
 import { VisibilityBadge } from './Badges'
 import ItemEditModal from './ItemEditModal'
+import { isExpandableJson, JsonToggle, JsonChildren } from './JsonTree'
 import { useRecordPopupTitle } from './popupTitle'
 import { useApiClient } from '../../services/apiClient'
 import { isResolvableValue, parseTappUri } from '../../utils/oasParser'
@@ -479,6 +480,14 @@ function shortIdLocal(id) {
 
 const LONG_STRING_THRESHOLD = 80
 
+const TYPE_COLOR = {
+ datetime: 'text-violet-400',
+ array: 'text-sky-400',
+ number: 'text-sky-400',
+ object: 'text-emerald-400',
+ string: 'text-gray-400 dark:text-slate-500',
+}
+
 function FieldRow({ fieldKey, meta, value, record, contextRecord, contextKind, refKind, onResolve, onViewRecord }) {
  const [objectExpanded, setObjectExpanded] = useState(false)
  const [resolveState, setResolveState] = useState(null) // null | { loading: true } | { loading: false, objects: object[] }
@@ -489,15 +498,7 @@ function FieldRow({ fieldKey, meta, value, record, contextRecord, contextKind, r
  : typeof value === 'object' && value !== null ? 'object'
  : typeof value)
 
- const TYPE_COLOR = {
- datetime: 'text-violet-400',
- array: 'text-sky-400',
- number: 'text-sky-400',
- object: 'text-emerald-400',
- string: 'text-gray-400 dark:text-slate-500',
- }
-
- const isExpandableObj = detectedType === 'object' && typeof value === 'object' && value !== null
+ const isExpandableObj = isExpandableJson(value)
  const isResolvable = !!onResolve && isResolvableValue(value)
  const tappUris = getTappRefUris(value)
  const isRelatedIdField = (fieldKey === '_entityId' || fieldKey === '_listId') && typeof value === 'string' && !!value && !!record
@@ -561,16 +562,7 @@ function FieldRow({ fieldKey, meta, value, record, contextRecord, contextKind, r
  ) : isRelatedIdField ? (
  <RelatedIdChip fieldKey={fieldKey} record={record} contextRecord={contextRecord} contextKind={contextKind} onViewRecord={onViewRecord} />
  ) : isExpandableObj ? (
- <button
- type="button"
- onClick={() => setObjectExpanded((v) => !v)}
- className="inline-flex items-center gap-1 text-emerald-400 text-[11px] font-mono hover:text-emerald-300 transition-colors"
- >
- <span>{'{…}'}</span>
- <svg className={`w-2.5 h-2.5 transition-transform ${objectExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
- <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
- </svg>
- </button>
+ <JsonToggle value={value} expanded={objectExpanded} onClick={() => setObjectExpanded((v) => !v)} />
  ) : isLongString ? (
  <span className="text-gray-400 dark:text-slate-500 italic text-[11px]">↓ long text</span>
  ) : (
@@ -578,11 +570,7 @@ function FieldRow({ fieldKey, meta, value, record, contextRecord, contextKind, r
  )}
  </span>
  </div>
- {isExpandableObj && objectExpanded && !resolvedObjects && (
- <pre className="ml-6 mt-1 text-xs font-mono text-gray-700 dark:text-slate-300 bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-2 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
- {JSON.stringify(value, null, 2)}
- </pre>
- )}
+ {isExpandableObj && objectExpanded && !resolvedObjects && <JsonChildren value={value} TypeIcon={TypeIcon} typeColor={TYPE_COLOR} renderLeaf={renderCompactValue} />}
  </div>
  )
 }
