@@ -3641,6 +3641,8 @@ export default function DataGrid({ columns, data, loading, error, onRefresh, onR
  const shortened = firstLine.length > LONG_STRING_THRESHOLD ? `${firstLine.slice(0, LONG_STRING_THRESHOLD)}…` : `${firstLine}…`
  return <span title={v}>{shortened}</span>
  }
+ if ((v !== null && typeof v === 'object' && !Array.isArray(v)) || isExpandableJson(v))
+ return <span className="inline-block max-w-[16rem] truncate align-bottom font-mono text-xs text-emerald-600 dark:text-emerald-400 cursor-help" title={JSON.stringify(v, null, 2)}>{JSON.stringify(v)}</span>
  return String(v ?? '—')
  })()}
  </div>

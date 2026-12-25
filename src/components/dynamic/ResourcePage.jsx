@@ -14,20 +14,63 @@ import DateTimePicker from '../ui/DateTimePicker'
 import { buildFilterExprQuery, applyExprToQS, buildBlockFromKeys, appendBlock, makeOr, makeSet } from '../../utils/filterExpr'
 import { buildWhereFilterQuery, applyWhereExprToQS, buildWhereBlockFromClauses, appendWhereBlock, makeWhereCondition, WHERE_OPERATOR_OPTIONS } from '../../utils/whereFilterExpr'
 
+const EMPTY_SEARCH = { text: '', scope: 'list' }
+
+/**
+ * Relations and reactions have no `_name`; their search box targets the related list/entity
+ * through entityFilter/listFilter. Each config lists the OAS flags it needs and maps the
+ * search state to [filterParam, text] pairs (ANDed by EPS).
+ */
+const RELATED_SEARCH = {
+  'entity-reaction': {
+    requires: ['hasEntityFilter'],
+    placeholder: 'Search by entity name…',
+    targets: ({ text }) => [['entityFilter', text]],
+  },
+  'list-reaction': {
+    requires: ['hasListFilter'],
+    placeholder: 'Search by list name…',
+    targets: ({ text }) => [['listFilter', text]],
+  },
+  relation: {
+    requires: ['hasListFilter', 'hasEntityFilter'],
+    scoped: true,
+    targets: ({ text, scope }) => [[scope === 'entity' ? 'entityFilter' : 'listFilter', text]],
+  },
+}
+
+function getRelatedSearch(navItem) {
+  const config = RELATED_SEARCH[navItem?.baseType]
+  return config && config.requires.every((flag) => navItem[flag]) ? config : null
+}
+
+function nameRegexp(text) {
+  const escaped = text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+  return makeWhereCondition('_name', 'regexp', `/.*${escaped}.*/i`)
+}
+
 /**
  * Applies the where builder expression and the search box text to qs.
- * When filter[where] is declared in the OAS the search is a case-insensitive
- * `_name` regexp ANDed with the where builder expression; otherwise falls back to ?s=.
+ * Relations/reactions search the related list/entity name via entityFilter/listFilter.
+ * Otherwise, when filter[where] is declared in the OAS the search is a case-insensitive
+ * `_name` regexp ANDed with the where builder expression; else falls back to ?s=.
  */
 function applyWhereAndSearch(qs, navItem, whereExpr, search) {
-  if (search && navItem?.hasFilterWhere) {
-    const escaped = search.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-    const searchCond = makeWhereCondition('_name', 'regexp', `/.*${escaped}.*/i`)
-    buildWhereFilterQuery(qs, appendWhereBlock(whereExpr, searchCond, 'and'))
+  const related = getRelatedSearch(navItem)
+  if (related) {
+    buildWhereFilterQuery(qs, whereExpr)
+    for (const [param, text] of related.targets(search)) {
+      if (text) applyWhereExprToQS(qs, nameRegexp(text), `${param}[where]`)
+    }
+    return
+  }
+  const text = search.text
+  if (text && navItem?.hasFilterWhere) {
+    buildWhereFilterQuery(qs, appendWhereBlock(whereExpr, nameRegexp(text), 'and'))
     return
   }
   buildWhereFilterQuery(qs, whereExpr)
-  if (search && navItem?.hasSimplifiedSearch) qs.set('s', search)
+  if (text && navItem?.hasSimplifiedSearch) qs.set('s', text)
 }
 
 function buildItemPath(template, id) {
@@ -635,7 +678,8 @@ export default function ResourcePage() {
  const [curlMode, setCurlMode] = useState(false)
  const [copied, setCopied] = useState(false)
  const [searchInput, setSearchInput] = useState('')
- const [debouncedSearch, setDebouncedSearch] = useState('')
+ const [searchScope, setSearchScope] = useState('list')
+ const [debouncedSearch, setDebouncedSearch] = useState(EMPTY_SEARCH)
  const searchDebounceRef = useRef(null)
  const [createOpen, setCreateOpen] = useState(false)
  const [createPayload, setCreatePayload] = useState('{}')
@@ -891,7 +935,8 @@ export default function ResourcePage() {
  useEffect(() => {
  setPage(0)
  setSearchInput('')
- setDebouncedSearch('')
+ setSearchScope('list')
+ setDebouncedSearch(EMPTY_SEARCH)
  const savedPrefs = loadResourceFieldPrefs(resourcePrefsKey)
  if (savedPrefs) {
  setFieldRetrievalEntries(savedPrefs.fieldRetrievalEntries)
@@ -1071,11 +1116,14 @@ export default function ResourcePage() {
  useEffect(() => {
  if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current)
  searchDebounceRef.current = window.setTimeout(() => {
- setDebouncedSearch(searchInput.trim())
+ const text = searchInput.trim()
+ // scope only matters when there is text to search, so switching it on an empty box does not refetch
+ const next = { text, scope: text ? searchScope : 'list' }
+ setDebouncedSearch((prev) => (prev.text === next.text && prev.scope === next.scope ? prev : next))
  setPage(0)
  }, 350)
  return () => window.clearTimeout(searchDebounceRef.current)
- }, [searchInput])
+ }, [searchInput, searchScope])
 
  // Fetch list/entity results when the relate modal is open or search changes
  useEffect(() => {
@@ -2920,8 +2968,32 @@ export default function ResourcePage() {
  </div>
  )}
 
- {/* Search input — shown only when advanced search is not open */}
- {navItem.hasSearch && !filterPanelOpen && (
+ {/* Search input — shown only when advanced search is not open.
+     Relations/reactions search the related list/entity name instead of their own _name. */}
+ {(() => {
+ const related = getRelatedSearch(navItem)
+ if (!(navItem.hasSearch || related) || filterPanelOpen) return null
+ const placeholder = related?.scoped
+ ? (searchScope === 'entity' ? 'Entity name…' : 'List name…')
+ : (related?.placeholder ?? 'Search by name…')
+ return (
+ <div className="flex items-stretch h-9 bg-white dark:bg-slate-800 divide-x divide-gray-200 dark:divide-slate-700">
+ {related?.scoped && (
+ <select
+ value={searchScope}
+ onChange={(e) => setSearchScope(e.target.value)}
+ aria-label="Search related"
+ className="h-9 appearance-none bg-no-repeat pl-3 pr-8 text-xs bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-300 focus:outline-none"
+ style={{
+  backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E\")",
+  backgroundSize: '0.75rem',
+  backgroundPosition: 'right 0.625rem center',
+ }}
+ >
+ <option value="list">List</option>
+ <option value="entity">Entity</option>
+ </select>
+ )}
  <div className="relative bg-white dark:bg-slate-800 h-9" style={{ width: '240px' }}>
  <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 dark:text-slate-500 pointer-events-none" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 111 11a6 6 0 0116 0z" />
@@ -2930,7 +3002,7 @@ export default function ResourcePage() {
  type="text"
  value={searchInput}
  onChange={(e) => setSearchInput(e.target.value)}
- placeholder="Search by name…"
+ placeholder={placeholder}
  className="w-full h-full pl-8 pr-7 text-xs bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none"
  />
  {searchInput && (
@@ -2941,7 +3013,9 @@ export default function ResourcePage() {
  </button>
  )}
  </div>
- )}
+ </div>
+ )
+ })()}
  </div>
  )
  })()}

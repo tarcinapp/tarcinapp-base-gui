@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
-import { JsonEditor } from 'json-edit-react'
-import { r18jvTheme } from '@json-edit-react/themes'
 import Toast from './Toast'
 import ConfirmDialog from './ConfirmDialog'
 import { RefValueChips } from './RecordRefChip'
-import { isExpandableJson, JsonToggle, JsonChildren } from './JsonTree'
+import { isExpandableJson, JsonToggle, JsonChildren, ThemedJsonEditor, jsonEditorReadOnlyProps, jsonEditorReadOnlyTheme } from './JsonTree'
 import { useRecordPopupTitle } from './popupTitle'
 
 const MANAGED_FIELDS_META = {
@@ -231,10 +229,9 @@ function FieldEditor({ currentValue, schema, onCommit, onCancel }) {
  if (actualType === 'object' || (typeof currentValue === 'object' && currentValue !== null && !Array.isArray(currentValue))) {
  return (
  <div className="mt-1">
- <JsonEditor
+ <ThemedJsonEditor
  data={localVal ?? {}}
  setData={setLocalVal}
- theme={r18jvTheme}
  sortKeys
  baseFontSize="14px"
  minWidth="100%"
@@ -897,7 +894,7 @@ export default function ItemEditModal({ navItem, initialRecord, api, onClose, on
               </>
             )
           })() : (
-            <div className="space-y-2">
+            <div className="h-full flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs text-gray-500 dark:text-slate-400">Request body (JSON)</p>
                 <div className="flex items-stretch gap-2">
@@ -933,21 +930,24 @@ export default function ItemEditModal({ navItem, initialRecord, api, onClose, on
                 </div>
               </div>
               {jsonEditorEnabled ? (
-                <JsonEditor
+                <div className="border border-gray-200 dark:border-slate-600">
+                <ThemedJsonEditor
                   data={jsonData}
                   setData={setJsonData}
-                  theme={r18jvTheme}
+                  theme={jsonEditorReadOnlyTheme}
+                  {...jsonEditorReadOnlyProps}
+                  collapse={1}
                   sortKeys
                   baseFontSize="14px"
                   minWidth="100%"
                   maxWidth="100%"
                 />
+                </div>
               ) : (
                 <textarea
                   value={bodyText}
                   onChange={(e) => setBodyText(e.target.value)}
-                  rows={12}
-                  className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-800 p-3 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full flex-1 min-h-[12rem] resize-none bg-white dark:bg-slate-950 border border-gray-200 dark:border-slate-600 p-3 text-xs font-mono text-gray-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   spellCheck={false}
                 />
               )}

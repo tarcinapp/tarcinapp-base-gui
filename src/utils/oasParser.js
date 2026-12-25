@@ -251,6 +251,10 @@ export function parseOasSpec(spec) {
       // hasPagination: false only when neither form is declared in the spec
       const hasPagination = hasNativeLimit || hasFilterLimit
 
+      // Related-object filters (relations: both; entity reactions: entityFilter; list reactions: listFilter)
+      const hasEntityFilter = collectionGetParams.some((p) => p?.name === 'entityFilter' && p?.in === 'query')
+      const hasListFilter = collectionGetParams.some((p) => p?.name === 'listFilter' && p?.in === 'query')
+
       const hasFieldset = collectionGetParams.some((p) => p?.name === 'fieldset' && p?.in === 'query')
       const hasFields = collectionGetParams.some((p) => p?.name === 'fields' && p?.in === 'query')
 
@@ -296,6 +300,8 @@ export function parseOasSpec(spec) {
         hasSearch,
         hasSimplifiedSearch,
         hasFilterWhere,
+        hasEntityFilter,
+        hasListFilter,
         hasPagination,
         hasValidityDates,
         hasSet,

@@ -1,4 +1,31 @@
 import { useState } from 'react'
+import { JsonEditor } from 'json-edit-react'
+import { githubDarkTheme, r18jvTheme } from '@json-edit-react/themes'
+import { useTheme } from '../../context/ThemeContext'
+
+// Server-computed fields: the JSON editor shows them (a PUT must echo them back
+// unchanged) but never lets the user change, remove or restructure them.
+const JSON_EDITOR_READ_ONLY_KEYS = new Set(['_fromMetadata', '_toMetadata', '_relationMetadata', '_recordType'])
+const isEditable = ({ path }) => !JSON_EDITOR_READ_ONLY_KEYS.has(path[0])
+const grayOut = ({ path }) => (path.length === 1 && !isEditable({ path }) ? { opacity: 0.5 } : null)
+
+export const jsonEditorReadOnlyProps = {
+  allowEdit: isEditable,
+  allowDelete: isEditable,
+  allowAdd: isEditable,
+  allowDrag: isEditable,
+  allowTypeSelection: isEditable,
+}
+
+// Append to the editor theme: `theme={[r18jvTheme, jsonEditorReadOnlyTheme]}`.
+export const jsonEditorReadOnlyTheme = { collectionElement: grayOut, valueRow: grayOut }
+
+// JsonEditor that follows the app's light/dark mode.
+export function ThemedJsonEditor({ theme, ...props }) {
+  const { theme: mode } = useTheme()
+  const base = mode === 'dark' ? githubDarkTheme : r18jvTheme
+  return <JsonEditor theme={theme ? [base, theme] : base} {...props} />
+}
 
 // An object (or an array holding objects/arrays) with something inside to expand.
 export function isExpandableJson(v) {
